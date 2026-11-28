@@ -4,8 +4,10 @@ import android.app.Dialog
 import android.content.Context
 import android.content.res.ColorStateList
 import android.graphics.Color
+import android.graphics.Rect
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.LayerDrawable
 import android.graphics.drawable.RippleDrawable
 import android.graphics.drawable.StateListDrawable
 import android.graphics.drawable.GradientDrawable
@@ -23,6 +25,7 @@ import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ListPopupWindow
+import android.widget.PopupWindow
 import android.widget.Spinner
 import android.widget.ScrollView
 import android.widget.TextView
@@ -206,6 +209,45 @@ class PantryUiComponents(private val context: Context) {
             compoundDrawablePadding = space(2)
         }
         setOnClickListener { action() }
+    }
+
+    fun selectionButton(label: String, viewId: Int = View.NO_ID, action: () -> Unit): Button =
+        actionButton(label, PantryActionStyle.SECONDARY, viewId = viewId, action = action).apply {
+            gravity = Gravity.START or Gravity.CENTER_VERTICAL
+            setCompoundDrawablesRelativeWithIntrinsicBounds(0, 0, R.drawable.ic_sage_down, 0)
+            compoundDrawablePadding = space(2)
+        }
+
+    fun quantityStepper(decrease: View, value: TextView, increase: View): View = LinearLayout(context).apply {
+        gravity = Gravity.CENTER
+        layoutParams = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+        ).apply { gravity = Gravity.CENTER_HORIZONTAL }
+        val target = dimen(R.dimen.pantry_touch_target)
+        listOf(decrease, increase).forEach { it.setPaddingRelative(0, space(1), 0, space(1)) }
+        addView(decrease, LinearLayout.LayoutParams(target, ViewGroup.LayoutParams.WRAP_CONTENT))
+        value.gravity = Gravity.CENTER
+        value.minWidth = dimen(R.dimen.pantry_quantity_input_width)
+        value.minHeight = target
+        addView(value, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, 1f,
+        ).apply {
+            marginStart = space(2)
+            marginEnd = space(2)
+        })
+        addView(increase, LinearLayout.LayoutParams(target, ViewGroup.LayoutParams.WRAP_CONTENT))
+    }
+
+    fun quantityUnderline(): StateListDrawable {
+        fun underline(colorId: Int, thicknessDp: Int) =
+            LayerDrawable(arrayOf(ColorDrawable(color(colorId)))).apply {
+                setLayerGravity(0, Gravity.BOTTOM or Gravity.FILL_HORIZONTAL)
+                setLayerHeight(0, dimen(R.dimen.pantry_stroke) * thicknessDp)
+            }
+        return StateListDrawable().apply {
+            addState(intArrayOf(android.R.attr.state_focused), underline(R.color.pantry_primary, 2))
+            addState(intArrayOf(), underline(R.color.pantry_on_surface_variant, 1))
+        }
     }
 
     fun quantityButton(
@@ -492,6 +534,56 @@ class PantryUiComponents(private val context: Context) {
     }
 
     private fun popupSurface() = context.getDrawable(R.drawable.sage_popup_background)
+
+    fun showInformationPopup(anchor: View, title: String, message: String) {
+        val bounds = Rect()
+        anchor.getWindowVisibleDisplayFrame(bounds)
+        val availableWidth = bounds.width().takeIf { it > 0 } ?: resources.displayMetrics.widthPixels
+        val popup = PopupWindow(context).apply {
+            width = minOf(space(10) * 8, availableWidth - pageGutter() * 2)
+            height = ViewGroup.LayoutParams.WRAP_CONTENT
+            isFocusable = true
+            isOutsideTouchable = true
+            inputMethodMode = PopupWindow.INPUT_METHOD_NOT_NEEDED
+            softInputMode = WindowManager.LayoutParams.SOFT_INPUT_STATE_UNCHANGED or
+                WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING
+            setBackgroundDrawable(popupSurface())
+            elevation = space(2).toFloat()
+        }
+        popup.contentView = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPaddingRelative(space(3), 0, space(3), space(3))
+            ViewCompat.setAccessibilityPaneTitle(this, title)
+            addView(LinearLayout(context).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                addView(TextView(context, null, 0, R.style.TextAppearance_PantryProof_ItemTitle).apply {
+                    text = title
+                    ViewCompat.setAccessibilityHeading(this, true)
+                }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                addView(iconButton(R.drawable.ic_sage_close, context.getString(R.string.sage_close)) { popup.dismiss() })
+            })
+            addView(TextView(context, null, 0, R.style.TextAppearance_PantryProof_Body).apply {
+                text = message
+            })
+        }
+        val padding = Rect()
+        popup.background.getPadding(padding)
+        val content = popup.contentView
+        content.measure(
+            View.MeasureSpec.makeMeasureSpec(popup.width - padding.left - padding.right, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
+        )
+        val popupHeight = content.measuredHeight + padding.top + padding.bottom
+        val anchorTop = IntArray(2).also(anchor::getLocationOnScreen)[1]
+        // Use the resized sheet's bottom edge to keep the popup above the keyboard.
+        val root = anchor.rootView
+        val rootBottom = IntArray(2).also(root::getLocationOnScreen)[1] + root.height
+        val below = minOf(bounds.bottom, rootBottom) - anchorTop - anchor.height
+        val above = anchorTop - bounds.top
+        val gap = space(1)
+        val offset = if (below < popupHeight + gap && above > below) -anchor.height - popupHeight - gap else gap
+        popup.showAsDropDown(anchor, 0, offset, Gravity.END)
+    }
 
     private fun choiceRow(label: String, checked: Boolean, recycled: View?): CheckedTextView =
         ((recycled as? CheckedTextView) ?: CheckedTextView(context)).apply {

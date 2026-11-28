@@ -26,6 +26,7 @@ import android.security.NetworkSecurityPolicy
 import android.text.Editable
 import android.text.InputFilter
 import android.text.InputType
+import android.text.method.TextKeyListener
 import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.style.ForegroundColorSpan
@@ -105,6 +106,8 @@ import com.pantryproof.prototype.ui.showSageCropEditor
 import com.pantryproof.prototype.ui.SageReceiptScanView
 import com.pantryproof.prototype.ui.PurchaseDateInput
 import com.pantryproof.prototype.ui.ReceiptValidator
+import com.pantryproof.prototype.ui.ManualPurchase
+import com.pantryproof.prototype.ui.ManualPurchaseItem
 import com.pantryproof.prototype.ui.ReceiptValidationResult
 import com.pantryproof.prototype.ui.ReceiptReviewAnnotationPolicy
 import com.pantryproof.prototype.ui.ReceiptProcessingUiController
@@ -203,10 +206,11 @@ class MainActivity : ComponentActivity() {
     private val reviewValidationErrors = linkedMapOf<String, String>()
     private val inventoryBrowse = InventoryBrowseProjection()
     private var inventoryResults: LinearLayout? = null
-    private var inventoryBrowseCount: TextView? = null
+    private var inventorySummary: TextView? = null
     private val inventoryBrowseHandler = Handler(Looper.getMainLooper())
     private var inventoryCountAnnouncement: Runnable? = null
     private var screenScrollView: ScrollView? = null
+    private var inventoryScrollContent: View? = null
     private var screenPrimary: View? = null
     private val inventoryGroupOverrides = mutableMapOf<InventoryCategory, Boolean>()
     private val matchingInventoryGroupOverrides = mutableMapOf<InventoryCategory, Boolean>()
@@ -2127,7 +2131,7 @@ class MainActivity : ComponentActivity() {
         })
     }
 
-    private fun receiptItemCard(number: Int, item: PresentedReceiptItem): View = LinearLayout(this).apply {
+    private fun receiptItemCard(number: Int, item: PresentedReceiptItem, manualItem: ManualPurchaseItem? = null): View = LinearLayout(this).apply {
         id = when (number) {
             1 -> R.id.details_item_0
             2 -> R.id.details_item_1
@@ -2140,7 +2144,7 @@ class MainActivity : ComponentActivity() {
         val identity = LinearLayout(this@MainActivity).apply {
             orientation = LinearLayout.VERTICAL
             addView(receiptValue(item.description, presentedText(item.description), prominent = true))
-            addView(receiptItemMetadata(item))
+            addView(receiptItemMetadata(item, manualItem))
         }
         val lineTotal = receiptValue(item.lineTotal, presentedMoney(item.lineTotal), prominent = true).apply {
             contentDescription = getString(R.string.sage_field_value, getString(R.string.field_line_total), text)
@@ -2157,10 +2161,13 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun receiptItemMetadata(item: PresentedReceiptItem): TextView {
-        val quantity = presentedText(item.quantity)
+    private fun receiptItemMetadata(item: PresentedReceiptItem, manualItem: ManualPurchaseItem?): TextView {
+        val quantity = manualItem?.let { it.unit.quantityLabel(it.quantity) } ?: presentedText(item.quantity)
+        val pricePerUnit = manualItem?.unit?.takeIf { it.fractionalPlaces > 0 }?.let {
+            getString(R.string.manual_price_per_unit, presentedMoney(item.unitPrice), it.symbol)
+        }
         val unitPrice = when (item.unitPrice.status) {
-            PresentedFieldStatus.EXTRACTED -> getString(R.string.v4_price_each, presentedMoney(item.unitPrice))
+            PresentedFieldStatus.EXTRACTED -> pricePerUnit ?: getString(R.string.v4_price_each, presentedMoney(item.unitPrice))
             PresentedFieldStatus.MISSING -> getString(R.string.v4_unit_price_optional)
             PresentedFieldStatus.UNRESOLVED -> getString(R.string.sage_field_value,
                 getString(R.string.field_unit_price), presentedMoney(item.unitPrice))
@@ -2180,7 +2187,7 @@ class MainActivity : ComponentActivity() {
             text = metadata
             contentDescription = getString(R.string.sage_field_value, getString(R.string.field_quantity), quantity) +
                 ". " + if (item.unitPrice.status == PresentedFieldStatus.EXTRACTED)
-                    getString(R.string.sage_field_value, getString(R.string.field_unit_price), presentedMoney(item.unitPrice))
+                    getString(R.string.sage_field_value, getString(R.string.field_unit_price), pricePerUnit ?: presentedMoney(item.unitPrice))
                 else unitPrice
         }
     }
@@ -2652,7 +2659,7 @@ class MainActivity : ComponentActivity() {
             }
             val bindings = mutableListOf<ReviewFieldUi>()
             val removeItems = mutableListOf<View>()
-            fun showValidation(validation: ReceiptValidationResult) {
+            fun showValidation(validation: ReceiptValidationResult<ManualPurchase>) {
                 bindings.forEach {
                     applyReviewFieldError(it, validation.errors[it.key]?.let { error ->
                         if (it.key == "purchaseDate") {
@@ -2679,13 +2686,24 @@ class MainActivity : ComponentActivity() {
                 type: Int = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES,
                 prefix: String? = null,
                 datePicker: Boolean = false,
-            ): View {
+                quantityItem: EditableReceiptItem? = null,
+            ): ReviewFieldUi {
                 val binding = reviewField(
                     key, getString(label), if (datePicker) PurchaseDateInput.display(value) else value,
                     helper?.let(::getString).orEmpty(), type, prefix,
                     manualEntry = true,
                 )
                 if (datePicker) configureManualDatePicker(binding)
+                if (quantityItem != null) {
+                    // Keep pasted text intact for validation while still requesting a numeric IME.
+                    binding.field.keyListener = TextKeyListener.getInstance()
+                    binding.field.setRawInputType(manualQuantityInputType(quantityItem.unit))
+                    binding.field.filters = arrayOf(InputFilter { source, start, end, dest, dstart, dend ->
+                        val length = dest.length - (dend - dstart) + (end - start)
+                        if (length > ReceiptValidator.MAX_MANUAL_QUANTITY_INPUT_LENGTH) dest.subSequence(dstart, dend) else null
+                    })
+                    binding.field.setText(value)
+                }
                 bindings += binding
                 binding.field.addTextChangedListener(simpleTextWatcher {
                     val entered = binding.field.text.toString()
@@ -2694,10 +2712,13 @@ class MainActivity : ComponentActivity() {
                         sections.refreshLabels()
                         if (manualValidationAttempted) showValidation(ReceiptValidator.validateManual(draft, state.currentLocalDate()))
                         else if (datePicker) showCompleteDateError(binding)
+                        else if (quantityItem != null && binding.helper.text.toString() != binding.defaultHelper) {
+                            showManualQuantityError(binding, quantityItem)
+                        }
                     }
                 })
                 if (datePicker) showCompleteDateError(binding)
-                return binding.container
+                return binding
             }
             fun rerenderAtCurrentPosition() {
                 val scrollY = screenScrollView?.scrollY ?: 0
@@ -2707,9 +2728,9 @@ class MainActivity : ComponentActivity() {
             add(sectionBar(getString(R.string.review_receipt_section), sections.allAction()))
             val receiptSection = LinearLayout(this@MainActivity).apply {
                 orientation = LinearLayout.VERTICAL
-                addView(field("storeName", R.string.field_store_name, draft.storeName))
-                addView(field("purchaseDate", R.string.field_purchase_date, draft.purchaseDate, datePicker = true))
-                addView(field("receiptTotal", R.string.field_receipt_total, draft.receiptTotal, type = amountType, prefix = "RM"))
+                addView(field("storeName", R.string.field_store_name, draft.storeName).container)
+                addView(field("purchaseDate", R.string.field_purchase_date, draft.purchaseDate, datePicker = true).container)
+                addView(field("receiptTotal", R.string.field_receipt_total, draft.receiptTotal, type = amountType, prefix = "RM").container)
             }
             add(sections.add("receipt", getString(R.string.details_summary_title), receiptSection, compact = true,
                 labelForState = { expanded ->
@@ -2741,14 +2762,28 @@ class MainActivity : ComponentActivity() {
                 val key = "item.$index"
                 val fields = LinearLayout(this@MainActivity).apply {
                     orientation = LinearLayout.VERTICAL
-                    addView(field("$key.description", R.string.field_description, item.description))
-                    addView(field("$key.quantity", R.string.field_quantity, item.quantity,
-                        R.string.manual_quantity_helper, InputType.TYPE_CLASS_NUMBER))
+                    addView(field("$key.description", R.string.field_description, item.description).container)
+                    val quantity = field("$key.quantity", R.string.field_quantity, item.quantity,
+                        R.string.manual_quantity_helper, manualQuantityInputType(item.unit), quantityItem = item)
+                    addView(quantity.container)
+                    addView(inventoryUnitChoice(item.unit, R.string.manual_purchase_unit_value) { selected ->
+                        if (item.unit != selected) {
+                            item.unit = selected
+                            quantity.field.setRawInputType(manualQuantityInputType(selected))
+                            if (quantity.field.isFocused) getSystemService(android.view.inputmethod.InputMethodManager::class.java)
+                                .restartInput(quantity.field)
+                            sections.refreshLabels()
+                            if (manualValidationAttempted) showValidation(ReceiptValidator.validateManual(draft, state.currentLocalDate()))
+                            else showManualQuantityError(quantity, item)
+                        }
+                    })
+                    addView(space(8))
                     addView(inventoryCategoryChoice(item.category) { item.category = it })
+                    addView(space(8))
                     val unitPrice = field("$key.unitPrice", R.string.v51_unit_price, item.unitPrice,
-                        R.string.v51_unit_price_help, type = amountType)
+                        R.string.v51_unit_price_help, type = amountType).container
                     val lineTotal = field("$key.lineTotal", R.string.v51_line_total, item.lineTotal,
-                        R.string.v51_line_total_help, type = amountType)
+                        R.string.v51_line_total_help, type = amountType).container
                     if (ui.stacked()) {
                         addView(unitPrice)
                         addView(lineTotal)
@@ -2770,7 +2805,9 @@ class MainActivity : ComponentActivity() {
                 add(sections.add(item.id, fallback, fields, compact = true, labelForState = { expanded ->
                     val name = item.description.trim().ifEmpty { fallback }
                     val subtitle = if (expanded) null else listOfNotNull(
-                        item.quantity.trim().takeIf(String::isNotEmpty)?.let { getString(R.string.v4_qty_value, it) },
+                        item.quantity.trim().takeIf(String::isNotEmpty)?.let {
+                            getString(R.string.v4_qty_value, listOf(it, item.unit.symbol).filter(String::isNotEmpty).joinToString(" "))
+                        },
                         item.lineTotal.trim().takeIf(String::isNotEmpty)?.let { getString(R.string.v51_entered_amount, it) },
                     ).joinToString(" · ").takeIf(String::isNotEmpty)
                     name to subtitle
@@ -2815,6 +2852,14 @@ class MainActivity : ComponentActivity() {
                 }
             })
         }
+
+    private fun manualQuantityInputType(unit: InventoryUnit): Int =
+        InputType.TYPE_CLASS_NUMBER or if (unit.fractionalPlaces > 0) InputType.TYPE_NUMBER_FLAG_DECIMAL else 0
+
+    private fun showManualQuantityError(binding: ReviewFieldUi, item: EditableReceiptItem) {
+        val invalid = item.quantity.isNotBlank() && ReceiptValidator.parseManualQuantity(item.quantity, item.unit) == null
+        applyReviewFieldError(binding, ReceiptValidator.manualQuantityError(item.unit).takeIf { invalid })
+    }
 
     private fun dateError(value: String): String = getString(dateErrorResource(value))
 
@@ -2952,10 +2997,10 @@ class MainActivity : ComponentActivity() {
             add(ui.card {
                 presentation.items.forEachIndexed { index, item ->
                     if (index > 0) addView(divider())
-                    addView(receiptItemCard(index + 1, item))
+                    val row = receipt.items[index]
+                    addView(receiptItemCard(index + 1, item, row))
                     if (index + 1 in lineWarnings) {
-                        val row = receipt.items[index]
-                        val calculated = requireNotNull(row.unitPrice).multiply(BigDecimal.valueOf(row.quantity.toLong()))
+                        val calculated = requireNotNull(row.calculatedLineTotal)
                         addView(bodyText(getString(R.string.v51_line_difference, MoneyFormatter.ringgit(calculated),
                             MoneyFormatter.ringgit(row.lineTotal))).apply {
                             setTextColor(ui.color(R.color.pantry_secondary))
@@ -2981,7 +3026,7 @@ class MainActivity : ComponentActivity() {
         })
     }
 
-    private fun saveManualPurchase(draft: EditableReceipt, receipt: Receipt, acknowledged: Boolean) {
+    private fun saveManualPurchase(draft: EditableReceipt, receipt: ManualPurchase, acknowledged: Boolean) {
         if (receiptCommitInProgress) return
         receiptCommitInProgress = true
         val uri = selectedImageUri.takeIf { keepOriginal }
@@ -3024,14 +3069,14 @@ class MainActivity : ComponentActivity() {
         worker.shutdown()
     }
 
-    private fun manualReceiptPresentation(receipt: Receipt): PresentedReceipt {
+    private fun manualReceiptPresentation(receipt: ManualPurchase): PresentedReceipt {
         fun field(role: String, value: String?) = PresentedField(role,
             if (value == null) PresentedFieldStatus.MISSING else PresentedFieldStatus.EXTRACTED,
             null, value, null)
         return PresentedReceipt("", "MYR", field("storeName", receipt.storeName),
             field("purchaseDate", receipt.purchaseDate.toString()), field("receiptTotal", receipt.receiptTotal.toPlainString()),
             receipt.items.map { item ->
-                PresentedReceiptItem(item.id, field("description", item.description), field("quantity", item.quantity.toString()),
+                PresentedReceiptItem(item.id, field("description", item.description), field("quantity", item.quantity.toPlainString()),
                     field("unitPrice", item.unitPrice?.toPlainString()), field("lineTotal", item.lineTotal.toPlainString()))
             })
     }
@@ -3048,18 +3093,14 @@ class MainActivity : ComponentActivity() {
             .show()
     }
 
-    private fun hasDurableInventory() =
-        state.inventory.any { ManualInventoryStore.isDurableRowId(it.id) }
-
     private fun renderInventory() = setScreen(getString(R.string.app_name), false, pinned = {
-        val count = TextView(this@MainActivity, null, 0, R.style.TextAppearance_PantryProof_Body).apply {
+        add(TextView(this@MainActivity, null, 0, R.style.TextAppearance_PantryProof_Body).apply {
             id = R.id.inventory_summary
-            text = resources.getQuantityString(R.plurals.inventory_summary, state.inventory.size, state.inventory.size)
-        }
-        add(count)
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+            inventorySummary = this
+        })
         if (!ui.stacked()) add(space(8))
         add(inventorySearchRow())
-        add(space(6))
     }) {
         imageInputNotice?.let { notice ->
             add(imageInputNoticePanel(notice).apply { id = R.id.image_input_notice })
@@ -3075,24 +3116,12 @@ class MainActivity : ComponentActivity() {
                 }
             })
         }
-        val temporary = state.inventory.any { !ManualInventoryStore.isDurableRowId(it.id) }
-        when {
-            state.manualInventoryLoadFailed -> add(ui.banner(
+        if (state.manualInventoryLoadFailed) {
+            add(ui.banner(
                 getString(R.string.manual_inventory_load_failed_title),
                 getString(R.string.manual_inventory_load_failed), PantryBannerTone.ERROR,
             ))
-            hasDurableInventory() && temporary -> add(bodyText(getString(R.string.sage_mixed_stock)))
-            hasDurableInventory() -> add(bodyText(getString(R.string.sage_durable_stock)))
-            temporary -> add(bodyText(getString(
-                if (state.demoConfirmed) R.string.inventory_banner_confirmed else R.string.sage_demo_stock,
-            )))
         }
-        add(TextView(this@MainActivity, null, 0, R.style.TextAppearance_PantryProof_Body).apply {
-            id = R.id.inventory_browse_count
-            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
-            inventoryBrowseCount = this
-        })
-        add(space(14))
         add(LinearLayout(this@MainActivity).apply {
             id = R.id.inventory_browse_results
             orientation = LinearLayout.VERTICAL
@@ -3198,8 +3227,12 @@ class MainActivity : ComponentActivity() {
             add(ui.card {
                 addView(sectionTitle(row.description))
                 val unit = row.inventoryUnit?.symbol?.takeIf(String::isNotEmpty)
-                addView(bodyText("Purchased quantity · ${row.quantity.toPlainString()}"))
-                if (row.included) addView(bodyText(listOfNotNull("Included in inventory", unit).joinToString(" · ")))
+                val quantity = if (receipt.source == PurchaseSource.MANUAL) {
+                    (row.inventoryUnit ?: InventoryUnit.UNKNOWN).quantityLabel(row.quantity)
+                } else row.quantity.toPlainString()
+                addView(bodyText("Purchased quantity · $quantity"))
+                if (row.included) addView(bodyText(listOfNotNull("Included in inventory",
+                    unit.takeIf { receipt.source != PurchaseSource.MANUAL }).joinToString(" · ")))
                 else addView(bodyText("Excluded from inventory"))
                 if (row.unitPrice != null) addView(bodyText("Unit price · RM ${row.unitPrice.toPlainString()}"))
                 else addView(bodyText("Unit price absent"))
@@ -3285,7 +3318,7 @@ class MainActivity : ComponentActivity() {
                 inventoryBrowse.query = query
                 matchingInventoryGroupOverrides.clear()
                 updateClear()
-                updateInventoryBrowseResults()
+                updateInventoryBrowseResults(announceImmediately = false)
             }
         })
         val filterLabels = resources.getStringArray(R.array.sage_inventory_filter_labels)
@@ -3377,7 +3410,9 @@ class MainActivity : ComponentActivity() {
             if (scan.visibility != visibility) {
                 scan.visibility = visibility
                 val clearance = if (obscured) 0 else inventoryScanClearance(scan.layoutParams as FrameLayout.LayoutParams)
-                screenScrollView?.setPadding(0, 0, 0, clearance)
+                inventoryScrollContent?.let { content ->
+                    content.setPadding(content.paddingLeft, content.paddingTop, content.paddingRight, clearance)
+                }
             }
         }
         findViewById<FrameLayout>(R.id.inventory_success_host)?.let { host ->
@@ -3388,7 +3423,7 @@ class MainActivity : ComponentActivity() {
 
     private fun inventoryScanClearance(layout: FrameLayout.LayoutParams): Int = layout.height + layout.bottomMargin + dp(8)
 
-    private fun updateInventoryBrowseResults(announceImmediately: Boolean = false) {
+    private fun updateInventoryBrowseResults(announceImmediately: Boolean = true) {
         val results = inventoryResults ?: return
         if (currentScreen != Screen.INVENTORY) return
         val focusedTag = results.findFocus()?.tag
@@ -3405,6 +3440,9 @@ class MainActivity : ComponentActivity() {
         inventoryWarningDate = today
         scheduleInventoryDateRefresh()
         results.removeAllViews()
+        // The single-line category heading is already centered in the taller action row.
+        val topGap = if (visible.isEmpty() || ui.stacked()) ui.dimen(R.dimen.pantry_space_3) else 0
+        results.setPadding(0, topGap, 0, 0)
         when {
             state.inventory.isEmpty() -> results.addView(inventoryEmpty(
                 R.id.inventory_empty_state, R.drawable.ic_sage_basket,
@@ -3425,10 +3463,13 @@ class MainActivity : ComponentActivity() {
             )
         }
         inventoryCountAnnouncement?.let(inventoryBrowseHandler::removeCallbacks)
-        val count = inventoryBrowseCount ?: return
-        val message = resources.getQuantityString(
-            R.plurals.inventory_browse_count, state.inventory.size, visible.size, state.inventory.size,
-        )
+        val count = inventorySummary ?: return
+        val total = state.inventory.size
+        val message = if (visible.size == total) {
+            resources.getQuantityString(R.plurals.inventory_summary, total, total)
+        } else {
+            resources.getQuantityString(R.plurals.inventory_browse_count, total, visible.size, total)
+        }
         val announcement = Runnable {
             if (currentScreen == Screen.INVENTORY && inventoryResults === results && count.text.toString() != message) {
                 count.text = message
@@ -3782,7 +3823,7 @@ class MainActivity : ComponentActivity() {
             if (currentScreen != Screen.INVENTORY || inventorySheet != null || inventoryResults !== results) return@post
             val row = results.findViewWithTag<View>(id)
             if (restoreKeyboard && !results.isInTouchMode) {
-                val target = row?.takeIf { it.isShown } ?: inventoryBrowseCount
+                val target = row?.takeIf { it.isShown } ?: inventorySummary
                 target?.isFocusable = true
                 target?.requestFocus()
             }
@@ -3805,6 +3846,8 @@ class MainActivity : ComponentActivity() {
         val source = InventoryBrowseProjection.sourceOf(item)
         val sourceLabel = inventorySourceLabel(source)
         sourceLabel?.let { body.addView(bodyText(getString(R.string.inventory_source_field, it))) }
+        val durable = ManualInventoryStore.isDurableRowId(id)
+        body.addView(bodyText(getString(if (durable) R.string.sage_durable_stock else R.string.inventory_session_only)))
         val sourceState = when (source) {
             InventoryBrowseProjection.Source.MANUAL -> ManualInventoryStore.ROW_STATE
             InventoryBrowseProjection.Source.LIVE -> ManualInventoryStore.LIVE_ROW_STATE
@@ -3812,7 +3855,7 @@ class MainActivity : ComponentActivity() {
             else -> sourceLabel
         }
         if (item.state.isNotBlank() && item.state != sourceState) body.addView(bodyText(item.state))
-        if (ManualInventoryStore.isDurableRowId(id)) {
+        if (durable) {
             body.addView(bodyText(getString(R.string.inventory_category_value, inventoryCategoryLabel(item.household.category))))
             item.household.expiryDate?.let {
                 body.addView(bodyText(getString(R.string.inventory_expiry_summary, PurchaseDateInput.display(it))))
@@ -3857,12 +3900,7 @@ class MainActivity : ComponentActivity() {
             }.apply { this.tag = "$tag:$id" }
         decrease = step(-1, "−", R.string.inventory_decrease, R.id.inventory_stock_rice_decrease, "inventory-decrease")
         increase = step(1, "+", R.string.inventory_increase, R.id.inventory_stock_rice_increase, "inventory-increase")
-        body.addView(LinearLayout(this).apply {
-            gravity = Gravity.CENTER_VERTICAL
-            addView(decrease)
-            addView(quantity, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-            addView(increase)
-        })
+        body.addView(ui.quantityStepper(decrease, quantity, increase))
         updateQuantity()
         if (canEditInventory(id)) {
             body.addView(space(12))
@@ -3892,18 +3930,17 @@ class MainActivity : ComponentActivity() {
 
     private fun inventoryUnitChoice(
         initial: InventoryUnit,
+        labelResource: Int = R.string.inventory_unit_value,
         onChanged: (InventoryUnit) -> Unit,
     ): View {
         val units = InventoryUnit.entries
         fun label(unit: InventoryUnit): String = unit.symbol.ifEmpty { getString(R.string.inventory_unit_unspecified) }
         var selected = initial
         lateinit var control: Button
-        control = ui.actionButton(
-            getString(R.string.inventory_unit_value, label(initial)), PantryActionStyle.SECONDARY,
-        ) {
+        control = ui.selectionButton(getString(labelResource, label(initial))) {
             ui.showChoicePopup(control, units.map(::label).toTypedArray(), selected.ordinal) { index ->
                 selected = units[index]
-                val value = getString(R.string.inventory_unit_value, label(selected))
+                val value = getString(labelResource, label(selected))
                 control.text = value
                 control.contentDescription = value
                 onChanged(selected)
@@ -3916,7 +3953,7 @@ class MainActivity : ComponentActivity() {
         var selected = initial
         lateinit var control: Button
         fun label() = getString(R.string.inventory_category_value, inventoryCategoryLabel(selected))
-        control = ui.actionButton(label(), PantryActionStyle.SECONDARY, viewId = R.id.inventory_category) {
+        control = ui.selectionButton(label(), viewId = R.id.inventory_category) {
             val categories = InventoryCategory.entries
             ui.showChoicePopup(control, categories.map(::inventoryCategoryLabel).toTypedArray(), selected.ordinal,
                 R.id.inventory_category_choices) { index ->
@@ -3934,13 +3971,14 @@ class MainActivity : ComponentActivity() {
         private val expiry = reviewField("", getString(R.string.inventory_expiry_optional),
             initial.expiryDate?.let(PurchaseDateInput::display).orEmpty(), "", viewId = R.id.inventory_expiry)
         private val minimum = reviewField("", getString(R.string.inventory_minimum_optional),
-            initial.minimumStock?.toPlainString().orEmpty(), getString(R.string.inventory_minimum_help),
+            initial.minimumStock?.toPlainString().orEmpty(), "",
             type = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL, viewId = R.id.inventory_minimum)
 
         init {
             configureManualDatePicker(expiry, expiry = true)
             form.addView(space(8))
             form.addView(inventoryCategoryChoice(category) { category = it })
+            form.addView(space(8))
             form.addView(expiry.container)
             val clear = ui.actionButton(getString(R.string.inventory_clear_expiry), PantryActionStyle.TERTIARY) {
                 expiry.field.text.clear()
@@ -3953,7 +3991,14 @@ class MainActivity : ComponentActivity() {
             }
             expiry.field.addTextChangedListener(simpleTextWatcher(::updateExpiry))
             updateExpiry()
+            minimum.inputSurface.addView(ui.iconButton(R.drawable.ic_sage_info,
+                getString(R.string.inventory_minimum_info), R.id.inventory_minimum_info) {
+                ui.showInformationPopup(minimum.inputSurface, getString(R.string.inventory_minimum_title),
+                    getString(R.string.inventory_minimum_help))
+            })
+            form.addView(space(8))
             form.addView(minimum.container)
+            form.addView(space(8))
         }
 
         fun clearMinimum() { minimum.field.text.clear() }
@@ -4010,13 +4055,14 @@ class MainActivity : ComponentActivity() {
         val quantity = EditText(this).apply {
             id = R.id.inventory_item_quantity
             inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
-            setSingleLine(true)
-            minHeight = dp(48)
-            gravity = Gravity.CENTER
+            setSingleLine(false)
+            maxLines = 2
             importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
             imeOptions = EditorInfo.IME_ACTION_DONE or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
-            background = null
+            background = ui.quantityUnderline()
+            setPadding(dp(4), dp(4), dp(4), dp(4))
             setTextAppearance(R.style.TextAppearance_PantryProof_Display)
+            setTextColor(ui.color(R.color.pantry_on_surface))
             setText(item?.quantity?.toPlainString().orEmpty())
         }
         form.addView(name.container)
@@ -4051,16 +4097,11 @@ class MainActivity : ComponentActivity() {
         } else {
             form.addView(bodyText(getString(R.string.inventory_unit_value, unit.symbol)))
         }
+        form.addView(space(8))
         form.addView(bodyText(getString(R.string.inventory_item_quantity)).apply { labelFor = quantity.id })
         quantity.addTextChangedListener(simpleTextWatcher(::stepperState))
         stepperState()
-        form.addView(LinearLayout(this).apply {
-            gravity = Gravity.CENTER_VERTICAL
-            addView(decrease)
-            addView(quantity, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-            addView(increase)
-        })
-        form.addView(bodyText(getString(R.string.sage_stepper_hint)).apply { gravity = Gravity.CENTER })
+        form.addView(ui.quantityStepper(decrease, quantity, increase))
         metadataFields = StockMetadataFields(form, item?.household ?: InventoryMetadata())
         val feedback = bodyText(getString(R.string.inventory_change_failed)).apply {
             setTextColor(ui.color(R.color.pantry_error))
@@ -4269,18 +4310,15 @@ class MainActivity : ComponentActivity() {
         } else null
         val body = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(gutter, 0, gutter, if (inventory) 0 else dp(16))
+            // Reserve space at the end of the list without clipping rows at the overlay's height.
+            setPadding(gutter, 0, gutter, scanLayout?.let(::inventoryScanClearance) ?: dp(16))
             content()
         }
+        inventoryScrollContent = body.takeIf { inventory }
         val bodyHolder = FrameLayout(this).apply { addView(body, centered()) }
         val scrollView = ScrollView(this).apply {
             isFillViewport = true
             isSmoothScrollingEnabled = false
-            scanLayout?.let {
-                // The root already excludes system/IME insets. Clip scrolling content above the floating action.
-                setPadding(0, 0, 0, inventoryScanClearance(it))
-                clipToPadding = true
-            }
             addView(bodyHolder)
         }
         screenScrollView = scrollView
@@ -4396,6 +4434,7 @@ class MainActivity : ComponentActivity() {
         bundle.putString("draftReceiptTotal", draft.receiptTotal)
         bundle.putString("manualConfirmationId", draft.manualConfirmationId)
         bundle.putStringArrayList("draftItemCategories", ArrayList(draft.items.map { it.category.code }))
+        bundle.putStringArrayList("draftItemUnits", ArrayList(draft.items.map { it.unit.code }))
         bundle.putStringArrayList("draftItemIds", ArrayList(draft.items.map(EditableReceiptItem::id)))
         bundle.putStringArrayList(
             "draftItemDescriptions",
@@ -4423,7 +4462,9 @@ class MainActivity : ComponentActivity() {
         val unitPrices = requireNotNull(bundle.getStringArrayList("draftItemUnitPrices"))
         val lineTotals = requireNotNull(bundle.getStringArrayList("draftItemLineTotals"))
         val categories = bundle.getStringArrayList("draftItemCategories")
+        val units = bundle.getStringArrayList("draftItemUnits")
         require(categories == null || categories.size == ids.size)
+        require(units == null || units.size == ids.size)
         require(
             listOf(descriptions.size, quantities.size, unitPrices.size, lineTotals.size)
                 .all { it == ids.size },
@@ -4440,6 +4481,7 @@ class MainActivity : ComponentActivity() {
                     lineTotals[index],
                     categories?.get(index)?.let { requireNotNull(InventoryCategory.fromCode(it)) }
                         ?: InventoryCategory.UNCATEGORIZED,
+                    units?.get(index)?.let { requireNotNull(InventoryUnit.fromCode(it)) } ?: InventoryUnit.UNKNOWN,
                 )
             }.toMutableList(),
             receiptTotal = requireNotNull(bundle.getString("draftReceiptTotal")),

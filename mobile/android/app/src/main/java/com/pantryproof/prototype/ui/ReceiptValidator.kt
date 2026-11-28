@@ -1,6 +1,7 @@
 package com.pantryproof.prototype.ui
 
 import com.pantryproof.prototype.data.InventoryCategory
+import com.pantryproof.prototype.data.InventoryUnit
 import com.pantryproof.prototype.data.Receipt
 import com.pantryproof.prototype.data.ReceiptItem
 import com.pantryproof.prototype.data.PresentedReceipt
@@ -15,6 +16,7 @@ data class EditableReceiptItem(
     var unitPrice: String,
     var lineTotal: String,
     var category: InventoryCategory = InventoryCategory.UNCATEGORIZED,
+    var unit: InventoryUnit = InventoryUnit.UNKNOWN,
 )
 
 data class EditableReceipt(
@@ -101,8 +103,28 @@ data class EditableReceipt(
     }
 }
 
-data class ReceiptValidationResult(
-    val receipt: Receipt?,
+internal data class ManualPurchaseItem(
+    val id: String,
+    val description: String,
+    val quantity: BigDecimal,
+    val unit: InventoryUnit,
+    val unitPrice: BigDecimal?,
+    val lineTotal: BigDecimal,
+    val category: InventoryCategory,
+) {
+    val calculatedLineTotal: BigDecimal?
+        get() = unitPrice?.let { MoneyFormatter.roundToCents(it.multiply(quantity)) }
+}
+
+internal data class ManualPurchase(
+    val storeName: String,
+    val purchaseDate: LocalDate,
+    val items: List<ManualPurchaseItem>,
+    val receiptTotal: BigDecimal,
+)
+
+data class ReceiptValidationResult<out T>(
+    val receipt: T?,
     val errors: Map<String, String>,
 ) {
     val isValid: Boolean get() = receipt != null && errors.isEmpty()
@@ -116,6 +138,7 @@ data class ManualArithmeticWarnings(
 
 object ReceiptValidator {
     const val MAX_MANUAL_ITEMS = 30
+    internal const val MAX_MANUAL_QUANTITY_INPUT_LENGTH = 160
     internal const val FUTURE_PURCHASE_DATE_ERROR = "Purchase date cannot be in the future."
 
     internal enum class PurchaseDateProblem { INVALID, FUTURE }
@@ -140,16 +163,13 @@ object ReceiptValidator {
             else -> null
         }
 
-    fun manualArithmeticWarnings(validatedReceipt: Receipt): ManualArithmeticWarnings {
+    internal fun manualArithmeticWarnings(validatedReceipt: ManualPurchase): ManualArithmeticWarnings {
         var lineSum = BigDecimal.ZERO
         val mismatchedLines = buildList {
             validatedReceipt.items.forEachIndexed { index, item ->
                 lineSum = lineSum.add(item.lineTotal)
-                val unitPrice = item.unitPrice
-                if (unitPrice != null &&
-                    unitPrice.multiply(BigDecimal.valueOf(item.quantity.toLong()))
-                        .compareTo(item.lineTotal) != 0
-                ) {
+                val calculated = item.calculatedLineTotal
+                if (calculated != null && calculated.compareTo(item.lineTotal) != 0) {
                     add(index + 1)
                 }
             }
@@ -160,14 +180,21 @@ object ReceiptValidator {
         )
     }
 
-    fun validateManual(draft: EditableReceipt, today: LocalDate = LocalDate.now()): ReceiptValidationResult {
+    internal fun validateManual(
+        draft: EditableReceipt,
+        today: LocalDate = LocalDate.now(),
+    ): ReceiptValidationResult<ManualPurchase> {
         if (draft.items.size > MAX_MANUAL_ITEMS) {
             return ReceiptValidationResult(
                 null,
                 mapOf("items" to "This receipt can have up to $MAX_MANUAL_ITEMS items."),
             )
         }
-        val validated = validate(draft)
+        val validated = validateFields(draft) { item, key, fieldErrors ->
+            val parsed = parseManualQuantity(item.quantity, item.unit)
+            if (parsed == null) fieldErrors[key] = manualQuantityError(item.unit)
+            parsed
+        }
         val errors = validated.errors.toMutableMap()
         when (purchaseDateProblem(parsePurchaseDate(draft.purchaseDate), today)) {
             PurchaseDateProblem.INVALID -> errors.putIfAbsent("purchaseDate", "Use a valid date in YYYY-MM-DD format.")
@@ -187,10 +214,53 @@ object ReceiptValidator {
             checkAmount("$prefix.lineTotal", item.lineTotal)
         }
         checkAmount("receiptTotal", draft.receiptTotal)
-        return if (errors.isEmpty()) validated else ReceiptValidationResult(null, errors)
+        val receipt = validated.receipt?.takeIf { errors.isEmpty() }?.let { purchase ->
+            purchase.copy(
+                receiptTotal = purchase.receiptTotal.setScale(2),
+                items = purchase.items.map { item ->
+                    item.copy(unitPrice = item.unitPrice?.setScale(2), lineTotal = item.lineTotal.setScale(2))
+                },
+            )
+        }
+        return ReceiptValidationResult(receipt, errors)
     }
 
-    fun validate(draft: EditableReceipt): ReceiptValidationResult {
+    internal fun parseManualQuantity(raw: String, unit: InventoryUnit): BigDecimal? =
+        if (raw.length > MAX_MANUAL_QUANTITY_INPUT_LENGTH) null
+        else unit.parse(raw)?.takeIf { it.signum() > 0 && unit.stores(it) }
+
+    internal fun manualQuantityError(unit: InventoryUnit): String = when {
+        unit == InventoryUnit.UNKNOWN -> "Enter a whole quantity from 1 to 99 or select a compatible purchase unit."
+        unit.fractionalPlaces == 0 -> "Enter a whole quantity from 1 to ${unit.maximum.toPlainString()}."
+        else -> "Enter a quantity above zero and at most ${unit.maximum.toPlainString()}, with up to ${unit.fractionalPlaces} decimal places."
+    }
+
+    fun validate(draft: EditableReceipt): ReceiptValidationResult<Receipt> {
+        val validated = validateFields(draft) { item, key, errors ->
+            val quantity = item.quantity.trim().toIntOrNull()
+            when {
+                quantity == null || quantity <= 0 -> {
+                    errors[key] = "Quantity must be a whole number above zero."
+                    null
+                }
+                quantity > PantryUiState.MAX_INVENTORY_QUANTITY -> {
+                    errors[key] = "Quantity must be ${PantryUiState.MAX_INVENTORY_QUANTITY} or less."
+                    null
+                }
+                else -> quantity.toBigDecimal()
+            }
+        }
+        return ReceiptValidationResult(validated.receipt?.let { receipt ->
+            Receipt(receipt.storeName, receipt.purchaseDate, receipt.items.map {
+                ReceiptItem(it.id, it.description, it.quantity.intValueExact(), it.unitPrice, it.lineTotal)
+            }, receipt.receiptTotal)
+        }, validated.errors)
+    }
+
+    private fun validateFields(
+        draft: EditableReceipt,
+        parseQuantity: (EditableReceiptItem, String, MutableMap<String, String>) -> BigDecimal?,
+    ): ReceiptValidationResult<ManualPurchase> {
         val errors = linkedMapOf<String, String>()
         val store = draft.storeName.trim()
         if (store.isEmpty()) errors["storeName"] = "Store name is required."
@@ -209,12 +279,7 @@ object ReceiptValidator {
                 errors["$prefix.description"] = "Item description is required."
             }
 
-            val quantity = item.quantity.trim().toIntOrNull()
-            if (quantity == null || quantity <= 0) {
-                errors["$prefix.quantity"] = "Quantity must be a whole number above zero."
-            } else if (quantity > PantryUiState.MAX_INVENTORY_QUANTITY) {
-                errors["$prefix.quantity"] = "Quantity must be ${PantryUiState.MAX_INVENTORY_QUANTITY} or less."
-            }
+            val quantity = parseQuantity(item, "$prefix.quantity", errors)
 
             val unitPrice = if (item.unitPrice.isBlank()) {
                 null
@@ -223,8 +288,8 @@ object ReceiptValidator {
             }
             val lineTotal = parseMoney(item.lineTotal, "$prefix.lineTotal", errors)
 
-            if (description.isNotEmpty() && quantity != null && quantity > 0 && lineTotal != null) {
-                ReceiptItem(item.id, description, quantity, unitPrice, lineTotal)
+            if (description.isNotEmpty() && quantity != null && lineTotal != null) {
+                ManualPurchaseItem(item.id, description, quantity, item.unit, unitPrice, lineTotal, item.category)
             } else {
                 null
             }
@@ -232,7 +297,7 @@ object ReceiptValidator {
 
         val receiptTotal = parseMoney(draft.receiptTotal, "receiptTotal", errors)
         val receipt = if (errors.isEmpty() && date != null && receiptTotal != null) {
-            Receipt(store, date, items.filterNotNull(), receiptTotal)
+            ManualPurchase(store, date, items.filterNotNull(), receiptTotal)
         } else {
             null
         }

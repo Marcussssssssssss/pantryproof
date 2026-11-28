@@ -94,7 +94,6 @@
     <item name="inventory_clear_search" type="id" />
     <item name="inventory_sort" type="id" />
     <item name="inventory_filter" type="id" />
-    <item name="inventory_browse_count" type="id" />
     <item name="inventory_browse_results" type="id" />
     <item name="inventory_no_matches" type="id" />
     <item name="inventory_empty_state" type="id" />
@@ -140,4 +139,5 @@
     <item name="inventory_expiry" type="id" />
     <item name="inventory_expiry_calendar" type="id" />
     <item name="inventory_minimum" type="id" />
+    <item name="inventory_minimum_info" type="id" />
 </resources>

@@ -143,12 +143,11 @@ class PantryUiState internal constructor(
         val mismatch = warnings.mismatchedLineNumbers.isNotEmpty() || warnings.receiptTotalMismatch
         if (mismatch && !arithmeticAcknowledged) return ManualInventoryStore.Commit.CONFLICT
         val identity = manualReceiptIdentity(draft)
-        val rows = manualStock(receipt).zip(draft.items) { row, item ->
-            row.copy(household = InventoryMetadata(category = item.category))
-        }
+        val rows = manualStock(receipt)
         val history = PurchaseRecord(identity, receipt.storeName, receipt.purchaseDate, receipt.receiptTotal,
             receipt.items.map {
-                PurchasedRow(it.id, it.description, it.quantity.toBigDecimal(), null, true, it.unitPrice,
+                PurchasedRow(it.id, it.description, it.quantity, it.unit.takeUnless { unit -> unit == InventoryUnit.UNKNOWN },
+                    true, it.unitPrice,
                     if (it.unitPrice == null) "NOT_ENTERED" else null, it.lineTotal)
             }, source = PurchaseSource.MANUAL, arithmeticAcknowledged = mismatch)
         val plan = ReceiptConfirmation(identity, identity, ReceiptConfirmationMode.INVENTORY_AND_RECEIPT,
@@ -160,8 +159,9 @@ class PantryUiState internal constructor(
     internal fun manualReceiptIdentity(draft: EditableReceipt): String =
         confirmationDigest("manual", draft.manualConfirmationId ?: draft.items.map { it.id }.sorted().joinToString("\u0000"))
 
-    private fun manualStock(receipt: Receipt) = receipt.items.map { item ->
-        InventoryItem("$MANUAL_ROW_PREFIX${item.id}", item.description, item.quantity, ManualInventoryStore.ROW_STATE)
+    private fun manualStock(receipt: ManualPurchase) = receipt.items.map { item ->
+        InventoryItem("$MANUAL_ROW_PREFIX${item.id}", item.description, item.quantity, ManualInventoryStore.ROW_STATE,
+            item.unit, InventoryMetadata(category = item.category))
     }
 
     fun confirmManualReceipt(draft: EditableReceipt): Boolean {
