@@ -12,6 +12,7 @@
     <dimen name="pantry_page_gutter_wide">24dp</dimen>
     <dimen name="pantry_touch_target">48dp</dimen>
     <dimen name="pantry_button_height">52dp</dimen>
+    <dimen name="pantry_quantity_input_width">112dp</dimen>
     <dimen name="pantry_app_bar_height">64dp</dimen>
 
     <dimen name="pantry_radius_control">12dp</dimen>

@@ -1,6 +1,7 @@
 package com.pantryproof.prototype.ui
 
 import com.pantryproof.prototype.data.InventoryItem
+import com.pantryproof.prototype.data.InventoryUnit
 import com.pantryproof.prototype.data.ManualInventoryPersistence
 import com.pantryproof.prototype.data.MockReceiptPresentationSource
 import org.junit.Assert.assertEquals
@@ -8,6 +9,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.math.BigDecimal
 import java.time.LocalDate
 
 class ManualReceiptTest {
@@ -102,7 +104,7 @@ class ManualReceiptTest {
         val receipt = requireNotNull(validation.receipt)
 
         assertEquals(ManualArithmeticWarnings(listOf(1), false), ReceiptValidator.manualArithmeticWarnings(receipt))
-        assertEquals(2, receipt.items.single().quantity)
+        assertEquals(BigDecimal("2"), receipt.items.single().quantity)
         assertEquals("4.00", receipt.items.single().unitPrice?.toPlainString())
         assertEquals("8.01", receipt.items.single().lineTotal.toPlainString())
         assertEquals("8.01", receipt.receiptTotal.toPlainString())
@@ -175,6 +177,68 @@ class ManualReceiptTest {
             assertFalse(state.confirmManualReceipt(invalidDraft))
         }
         assertEquals(originalInventory, state.inventory)
+    }
+
+    @Test fun manualUnitsReuseStockPrecisionAndAdmissionLimits() {
+        val draft = draft()
+        val item = draft.items.single()
+        val valid = listOf(
+            InventoryUnit.UNKNOWN to "99", InventoryUnit.EACH to "999999",
+            InventoryUnit.KILOGRAM to "0.750", InventoryUnit.GRAM to "2.5",
+            InventoryUnit.LITRE to "1.250", InventoryUnit.MILLILITRE to "999999.999",
+        )
+        valid.forEach { (unit, amount) ->
+            item.quantity = amount
+            item.unit = unit
+            val purchase = requireNotNull(ReceiptValidator.validateManual(draft).receipt).items.single()
+            assertEquals(BigDecimal(amount), purchase.quantity)
+            assertEquals(unit, purchase.unit)
+        }
+        val invalid = listOf(
+            InventoryUnit.UNKNOWN to "0.750", InventoryUnit.EACH to "2.5", InventoryUnit.EACH to "1000000",
+            InventoryUnit.KILOGRAM to "0.000", InventoryUnit.KILOGRAM to "-0.750", InventoryUnit.KILOGRAM to "0.7501",
+            InventoryUnit.KILOGRAM to "1000000", InventoryUnit.LITRE to "1,25", InventoryUnit.LITRE to "1e2",
+            InventoryUnit.LITRE to "NaN", InventoryUnit.LITRE to "Infinity", InventoryUnit.LITRE to "1.2.5",
+            InventoryUnit.KILOGRAM to ("0".repeat(160) + "1"),
+        )
+        invalid.forEach { (unit, amount) ->
+            item.unit = unit
+            item.quantity = amount
+            assertTrue("$amount in $unit", "item.0.quantity" in ReceiptValidator.validateManual(draft).errors)
+        }
+        item.quantity = "0.750"
+        item.unit = InventoryUnit.KILOGRAM
+        val reviewed = draft.deepCopy()
+        item.unit = InventoryUnit.EACH
+        assertEquals("0.750", item.quantity)
+        assertFalse(ReceiptValidator.validateManual(draft).isValid)
+        assertTrue(ReceiptValidator.validateManual(reviewed).isValid)
+        assertFalse(ReceiptValidator.validate(reviewed).isValid)
+    }
+
+    @Test fun decimalLineArithmeticUsesRinggitCentsWithoutOverwritingEnteredAmounts() {
+        val draft = draft().apply {
+            items.single().apply {
+                quantity = "0.750"
+                unit = InventoryUnit.KILOGRAM
+                unitPrice = "20"
+                lineTotal = "15"
+            }
+            receiptTotal = "15"
+        }
+        val original = draft.deepCopy()
+        val receipt = requireNotNull(ReceiptValidator.validateManual(draft).receipt)
+        assertEquals(BigDecimal("15.00"), receipt.items.single().calculatedLineTotal)
+        assertEquals(BigDecimal("20.00"), receipt.items.single().unitPrice)
+        assertEquals(BigDecimal("15.00"), receipt.receiptTotal)
+        assertEquals(ManualArithmeticWarnings(emptyList(), false), warningsFor(draft))
+        assertEquals(original, draft)
+        draft.items.single().apply { quantity = "0.125"; unitPrice = "1.00"; lineTotal = "0.13" }
+        draft.receiptTotal = "0.13"
+        assertEquals(ManualArithmeticWarnings(emptyList(), false), warningsFor(draft))
+        draft.items.single().lineTotal = "0.12"
+        assertEquals(ManualArithmeticWarnings(listOf(1), true), warningsFor(draft))
+        assertEquals("0.12", draft.items.single().lineTotal)
     }
 
     @Test

@@ -165,7 +165,9 @@
     <string name="crop_apply">Apply crop</string>
     <string name="crop_reset">Reset</string>
     <string name="crop_applied">Crop applied</string>
-    <string name="manual_quantity_helper">Whole number from 1 to 99</string>
+    <string name="manual_quantity_helper">Select a compatible purchase unit for decimal quantities.</string>
+    <string name="manual_purchase_unit_value">Purchase unit: %1$s</string>
+    <string name="manual_price_per_unit">%1$s per %2$s</string>
     <string name="manual_choose_date">Choose a date</string>
     <string name="manual_add_item">Add item</string>
     <string name="manual_remove_item">Remove item %1$d</string>
@@ -203,7 +205,6 @@
     <string name="inventory_title">Household inventory</string>
     <string name="inventory_saved_locally">Manual stock saved on this device</string>
     <string name="inventory_banner_title">Temporary preview · Not saved permanently</string>
-    <string name="inventory_banner_confirmed">Confirmed synthetic receipt items are included for this app session.</string>
     <string name="inventory_banner_mock">These fictional stock values exist only in the current UI session.</string>
     <plurals name="inventory_summary">
         <item quantity="one">%1$d item</item>
@@ -370,9 +371,8 @@
         <item>Scanned</item>
         <item>Direct</item>
     </string-array>
-    <string name="sage_demo_stock">Fictional demo stock · This session only</string>
-    <string name="sage_mixed_stock">Items saved on this device and temporary demo stock.</string>
-    <string name="sage_durable_stock">Items saved on this device.</string>
+    <string name="inventory_session_only">Available for this app session only.</string>
+    <string name="sage_durable_stock">Saved on this device.</string>
     <string name="sage_source_heading">Let’s add your receipt</string>
     <string name="sage_take_photo">Take photo</string>
     <string name="sage_import_image">Import image</string>
@@ -400,7 +400,6 @@
     <string name="sage_each">each</string>
     <string name="sage_field_value">%1$s: %2$s</string>
     <string name="sage_quantity">Available quantity</string>
-    <string name="sage_stepper_hint">Tap number to edit</string>
     <string name="sage_save_changes">Save changes</string>
     <string name="sage_sample_receipt">Sample receipt</string>
     <string name="sage_original_receipt">Original receipt</string>
@@ -486,7 +485,9 @@
     <string name="inventory_clear_expiry">Remove expiry date</string>
     <string name="inventory_choose_expiry">Choose expiry date</string>
     <string name="inventory_minimum_optional">Minimum stock (optional)</string>
-    <string name="inventory_minimum_help">Use the item’s stock unit. Leave blank for no low-stock warning.</string>
+    <string name="inventory_minimum_info">About minimum stock</string>
+    <string name="inventory_minimum_title">Minimum stock</string>
+    <string name="inventory_minimum_help">Use the item’s inventory unit. Leave blank for no low-stock warning.</string>
     <string name="inventory_minimum_invalid">Enter a valid minimum for this stock unit.</string>
     <string name="inventory_edit_metadata">Edit stock details</string>
     <string name="inventory_expired">Expired</string>

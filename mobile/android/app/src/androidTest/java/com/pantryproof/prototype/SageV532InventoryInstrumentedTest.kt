@@ -7,6 +7,8 @@ import android.graphics.Rect
 import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup
+import android.view.inputmethod.InputMethodManager
+import android.widget.EditText
 import android.widget.ScrollView
 import android.widget.TextView
 import androidx.core.view.ViewCompat
@@ -18,10 +20,12 @@ import androidx.test.espresso.Espresso.pressBack
 import androidx.test.espresso.action.ViewActions.click
 import androidx.test.espresso.action.ViewActions.closeSoftKeyboard
 import androidx.test.espresso.action.ViewActions.replaceText
+import androidx.test.espresso.action.ViewActions.swipeUp
 import androidx.test.espresso.assertion.ViewAssertions.matches
 import androidx.test.espresso.matcher.RootMatchers.isPlatformPopup
 import androidx.test.espresso.matcher.ViewMatchers.isCompletelyDisplayed
 import androidx.test.espresso.matcher.ViewMatchers.isDisplayed
+import androidx.test.espresso.matcher.ViewMatchers.isAssignableFrom
 import androidx.test.espresso.matcher.ViewMatchers.withId
 import androidx.test.espresso.matcher.ViewMatchers.withTagValue
 import androidx.test.espresso.matcher.ViewMatchers.withText
@@ -228,6 +232,27 @@ class SageV532InventoryInstrumentedTest {
         }
     }
 
+    @Test fun scanOverlayReleasesClearanceForTheKeyboardAndSourceSheet() {
+        withLargeInventory { scene ->
+            assertScanVisibility(scene, true)
+            onView(withId(R.id.inventory_search)).perform(click())
+            scene.onActivity { activity ->
+                val search = activity.findViewById<EditText>(R.id.inventory_search)
+                activity.getSystemService(InputMethodManager::class.java).showSoftInput(search, InputMethodManager.SHOW_IMPLICIT)
+            }
+            assertScanVisibility(scene, false)
+            onView(withId(R.id.inventory_search)).perform(closeSoftKeyboard())
+            assertScanVisibility(scene, true)
+            onView(withId(R.id.home_add_receipt)).perform(click())
+            onView(withId(R.id.screen_add_receipt)).check(matches(isDisplayed()))
+            onView(withId(R.id.manual_without_image)).perform(sageScrollTo()).check(matches(isDisplayed()))
+            assertScanVisibility(scene, false)
+            screenshot("12-receipt-source-sheet")
+            pressBack()
+            assertScanVisibility(scene, true)
+        }
+    }
+
     private fun withLargeInventory(action: (ActivityScenario<MainActivity>) -> Unit) {
         val rows = List(18) { stock("long-$it", "Fixture product $it", "1", dry) } + finalItem()
         assertNotNull(store.update { it + rows })
@@ -250,18 +275,38 @@ class SageV532InventoryInstrumentedTest {
         }
         if (!open) onView(withId(R.id.sage_expand_all)).perform(sageScrollTo(), click())
         lateinit var scroll: ScrollView
+        lateinit var finalRow: View
         scene.onActivity { activity ->
-            val last = activity.findViewById<ViewGroup>(R.id.inventory_browse_results).findViewWithTag<View>(finalItem().id)
-            scroll = generateSequence(last.parent) { it.parent }.filterIsInstance<ScrollView>().first()
+            val results = activity.findViewById<ViewGroup>(R.id.inventory_browse_results)
+            finalRow = results.findViewWithTag(finalItem().id)
+            scroll = generateSequence(finalRow.parent) { it.parent }.filterIsInstance<ScrollView>().first()
+            val scan = activity.findViewById<View>(R.id.home_add_receipt)
+            assertEquals(scan.parent, scroll.parent)
+            assertEquals(bounds(scan.parent as View).bottom, bounds(scroll).bottom)
+            assertEquals(0, scroll.paddingBottom)
+            val middleRow = results.findViewWithTag<View>("manual-inventory-v532-long-14")
+            scroll.scrollBy(0, bounds(middleRow).centerY() - scanBefore.centerY())
+            val visible = Rect()
+            assertTrue(middleRow.getGlobalVisibleRect(visible))
+            // The row and overlay share screen space, even after clipping to the viewport.
+            val onScreen = bounds(middleRow).apply { intersect(bounds(scroll)) }
+            assertTrue("A visible inventory row scrolls behind the overlay", Rect.intersects(onScreen, bounds(scan)))
+            assertEquals(scanBefore, bounds(scan))
+        }
+        screenshot("$shot-under-overlay")
+        if (shot.endsWith("portrait")) {
+            onView(isAssignableFrom(ScrollView::class.java)).perform(swipeUp())
+            scene.onActivity { assertEquals(scanBefore, bounds(it.findViewById(R.id.home_add_receipt))) }
+        }
+        scene.onActivity { activity ->
             scroll.scrollTo(0, scroll.getChildAt(0).height)
             val scan = activity.findViewById<View>(R.id.home_add_receipt)
             assertEquals(scanBefore, bounds(scan))
-            assertTrue(scroll.clipToPadding)
             assertTrue(scroll.scrollY > 0)
-            assertTrue("The complete last row clears the scan button", bounds(last).bottom < bounds(scan).top)
-            assertTrue("The top of the last row remains visible", bounds(last).top >= bounds(scroll).top)
+            assertTrue("The complete last row clears the scan button", bounds(finalRow).bottom < bounds(scan).top)
+            assertTrue("The top of the last row remains visible", bounds(finalRow).top >= bounds(scroll).top)
             assertEquals(listOf(finalItem().name, "Exp: Tomorrow", "0.750 kg", "Expiring soon", "Low stock"),
-                allViews(last).filterIsInstance<TextView>().map { it.text.toString() }.toList())
+                allViews(finalRow).filterIsInstance<TextView>().map { it.text.toString() }.toList())
             val root = activity.findViewById<ViewGroup>(R.id.screen_inventory)
             val inset = ViewCompat.getRootWindowInsets(root)!!.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom
             assertEquals(inset, root.paddingBottom)
@@ -272,13 +317,33 @@ class SageV532InventoryInstrumentedTest {
         onView(withTagValue(equalTo(finalItem().id))).check(matches(isCompletelyDisplayed())).perform(click())
         onView(withId(R.id.sage_inventory_details)).check(matches(isDisplayed()))
         onView(withText("0.750 kg")).check(matches(isDisplayed()))
-        scene.onActivity {
-            assertEquals(View.INVISIBLE, it.findViewById<View>(R.id.home_add_receipt).visibility)
-            assertEquals(0, scroll.paddingBottom)
-        }
+        assertScanVisibility(scene, false)
         if (shot.contains("portrait")) screenshot("11-final-item-management")
         pressBack()
+        assertScanVisibility(scene, true)
         scene.onActivity { assertEquals(scanBefore, bounds(it.findViewById(R.id.home_add_receipt))) }
+    }
+
+    private fun assertScanVisibility(scene: ActivityScenario<MainActivity>, visible: Boolean) {
+        val deadline = SystemClock.uptimeMillis() + 6_000
+        val expected = if (visible) View.VISIBLE else View.INVISIBLE
+        var actual = View.NO_ID
+        var clearance = -1
+        var expectedClearance = 0
+        do {
+            scene.onActivity { activity ->
+                val scan = activity.findViewById<View>(R.id.home_add_receipt)
+                val results = activity.findViewById<View>(R.id.inventory_browse_results)
+                val params = scan.layoutParams as ViewGroup.MarginLayoutParams
+                actual = scan.visibility
+                clearance = (results.parent as View).paddingBottom
+                if (visible) expectedClearance = params.height + params.bottomMargin + (8 * activity.resources.displayMetrics.density).toInt()
+            }
+            if (actual == expected && clearance == expectedClearance) break
+            SystemClock.sleep(50)
+        } while (SystemClock.uptimeMillis() < deadline)
+        assertEquals(expected, actual)
+        assertEquals(expectedClearance, clearance)
     }
 
     private fun applyNarrowText(scene: ActivityScenario<MainActivity>) {
@@ -362,12 +427,17 @@ class SageV532InventoryInstrumentedTest {
             InventoryUnit.KILOGRAM, InventoryMetadata(category))
 
     private fun screenshot(name: String) {
-        if (InstrumentationRegistry.getArguments().getString("sage532Screenshots") != "true") return
+        val arguments = InstrumentationRegistry.getArguments()
+        val prefix = when {
+            arguments.getString("sage533Screenshots") == "true" -> "sage533"
+            arguments.getString("sage532Screenshots") == "true" -> "sage532"
+            else -> return
+        }
         instrument.waitForIdleSync()
         SystemClock.sleep(350)
         val bitmap = checkNotNull(instrument.uiAutomation.takeScreenshot())
         try {
-            File(context.filesDir, "sage532-$name.png").outputStream().use {
+            File(context.filesDir, "$prefix-$name.png").outputStream().use {
                 assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it))
             }
         } finally {

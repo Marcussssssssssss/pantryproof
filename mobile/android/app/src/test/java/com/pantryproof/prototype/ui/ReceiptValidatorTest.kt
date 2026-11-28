@@ -134,10 +134,12 @@ class ReceiptValidatorTest {
             val draft = EditableReceipt.from(source.syntheticReceipt()).apply {
                 items[0].quantity = " $quantity "
             }
-            for (result in listOf(ReceiptValidator.validate(draft), ReceiptValidator.validateManual(draft))) {
-                assertTrue(result.errors.toString(), result.isValid)
-                assertEquals(quantity, result.receipt!!.items[0].quantity)
-            }
+            val review = ReceiptValidator.validate(draft)
+            assertTrue(review.errors.toString(), review.isValid)
+            assertEquals(quantity, review.receipt!!.items[0].quantity)
+            val manual = ReceiptValidator.validateManual(draft)
+            assertTrue(manual.errors.toString(), manual.isValid)
+            assertEquals(quantity.toBigDecimal(), manual.receipt!!.items[0].quantity)
             assertEquals(" $quantity ", draft.items[0].quantity)
         }
     }

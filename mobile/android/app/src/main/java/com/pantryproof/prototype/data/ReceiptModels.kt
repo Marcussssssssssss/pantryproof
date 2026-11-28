@@ -30,5 +30,5 @@ data class InventoryItem(
         this(id, name, quantity.toBigDecimal(), state)
 
     val quantityLabel: String
-        get() = listOf(quantity.toPlainString(), unit.symbol).filter(String::isNotEmpty).joinToString(" ")
+        get() = unit.quantityLabel(quantity)
 }

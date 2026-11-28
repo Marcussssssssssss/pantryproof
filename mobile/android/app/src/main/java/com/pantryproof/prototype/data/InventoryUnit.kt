@@ -27,6 +27,9 @@ enum class InventoryUnit(val code: String, val symbol: String, val fractionalPla
 
     internal fun stores(quantity: BigDecimal): Boolean = represents(quantity) && quantity <= maximum
 
+    internal fun quantityLabel(quantity: BigDecimal): String =
+        if (symbol.isEmpty()) quantity.toPlainString() else "${quantity.toPlainString()} $symbol"
+
     internal fun parse(input: String): BigDecimal? {
         val trimmed = input.trim()
         if (!decimal.matches(trimmed)) return null
