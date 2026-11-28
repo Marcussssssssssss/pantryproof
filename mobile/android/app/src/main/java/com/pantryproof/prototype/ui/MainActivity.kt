@@ -583,6 +583,14 @@ class MainActivity : ComponentActivity() {
                 })
             }
         }
+        if (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0) {
+            val usbFixture = Intent().setClassName(packageName, "com.pantryproof.prototype.UsbFixtureActivity")
+            packageManager.resolveActivity(usbFixture, 0)?.let { entry ->
+                add(ui.actionButton(entry.loadLabel(packageManager).toString(), PantryActionStyle.SECONDARY) {
+                    startActivity(usbFixture)
+                })
+            }
+        }
     }
 
     private fun enqueueProcessingWorker(worker: ExecutorService, action: () -> Unit) {

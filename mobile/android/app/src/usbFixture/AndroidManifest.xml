@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <uses-permission android:name="android.permission.INTERNET" />
+    <application
+        android:label="@string/usb_fixture_app_label"
+        android:networkSecurityConfig="@xml/usb_fixture_network_security"
+        tools:replace="android:label">
+        <activity
+            android:name=".UsbFixtureActivity"
+            android:exported="false"
+            android:label="@string/usb_fixture_title" />
+    </application>
+</manifest>

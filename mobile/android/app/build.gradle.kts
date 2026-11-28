@@ -38,12 +38,19 @@ android {
             initWith(getByName("debug"))
             applicationIdSuffix = ".t09live"
         }
+
+        create("usbFixture") {
+            initWith(getByName("debug"))
+            applicationIdSuffix = ".usbfixture"
+        }
     }
 
     if (gradle.startParameter.projectProperties["s04FakeInstrumentation"] == "true") {
         testBuildType = "s04Fake"
     } else if (gradle.startParameter.projectProperties["t09LiveInstrumentation"] == "true") {
         testBuildType = "t09Live"
+    } else if (gradle.startParameter.projectProperties["usbFixtureInstrumentation"] == "true") {
+        testBuildType = "usbFixture"
     }
 
     compileOptions {
