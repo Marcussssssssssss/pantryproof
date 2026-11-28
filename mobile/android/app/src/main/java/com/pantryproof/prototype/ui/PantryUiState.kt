@@ -22,7 +22,7 @@ import java.time.LocalDate
 import java.util.UUID
 
 class PantryUiState internal constructor(
-    private val source: ReceiptPresentationSource,
+    private val source: ReceiptPresentationSource?,
     private val manualInventory: ManualInventoryPersistence?,
     private val today: () -> LocalDate = LocalDate::now,
 ) {
@@ -37,13 +37,14 @@ class PantryUiState internal constructor(
         internal val maximumStock = MAX_INVENTORY_QUANTITY.toBigDecimal()
     }
 
-    var presentationResult: ReceiptPresentationUiResult = source.syntheticPresentation()
+    var presentationResult: ReceiptPresentationUiResult = source?.syntheticPresentation()
+        ?: ReceiptPresentationUiResult.ProcessingUnavailable("NOT_CONFIGURED", retryable = false)
         private set
 
     var receipt: Receipt? = inventoryCompatibleReceipt(presentationResult)
         private set
 
-    var inventory: MutableList<InventoryItem> = source.syntheticInventory().toMutableList()
+    var inventory: MutableList<InventoryItem> = source?.syntheticInventory().orEmpty().toMutableList()
         private set
 
     var demoConfirmed: Boolean = false
@@ -68,20 +69,21 @@ class PantryUiState internal constructor(
     }
 
     fun revertReceipt() {
-        presentationResult = source.syntheticPresentation()
+        presentationResult = source?.syntheticPresentation() ?: return
         receipt = inventoryCompatibleReceipt(presentationResult)
         demoConfirmed = false
         inventory.removeAll { it.id.startsWith("receipt-") }
     }
 
     fun confirmForInventoryPreview(): Boolean {
+        val demoSource = source ?: return false
         val confirmedReceipt = receipt ?: return false
         if (presentationResult !is ReceiptPresentationUiResult.Available) return false
         if (confirmedReceipt.items.any { it.quantity !in 1..MAX_INVENTORY_QUANTITY }) return false
         val adjustedStockById = inventory
             .filterNot { it.id.startsWith("receipt-") }
             .associateBy(InventoryItem::id)
-        val existingStock = source.syntheticInventory().map { baseline ->
+        val existingStock = demoSource.syntheticInventory().map { baseline ->
             adjustedStockById[baseline.id]?.let { adjusted ->
                 baseline.copy(quantity = adjusted.quantity)
             } ?: baseline
@@ -327,6 +329,8 @@ class PantryUiState internal constructor(
         restoredInventory: List<InventoryItem>,
         restoredDemoConfirmed: Boolean,
     ) {
+        // Production loads durable rows from storage. Only development restores temporary demo stock.
+        if (source == null) return
         val sessionInventory = if (manualInventory == null) restoredInventory else
             restoredInventory.filterNot { ManualInventoryStore.isDurableRowId(it.id) }
         // Reject an invalid saved inventory as a whole; never normalize admitted stock.

@@ -51,6 +51,8 @@ android {
         testBuildType = "t09Live"
     } else if (gradle.startParameter.projectProperties["usbFixtureInstrumentation"] == "true") {
         testBuildType = "usbFixture"
+    } else if (gradle.startParameter.projectProperties["releaseInstrumentation"] == "true") {
+        testBuildType = "release"
     }
 
     compileOptions {

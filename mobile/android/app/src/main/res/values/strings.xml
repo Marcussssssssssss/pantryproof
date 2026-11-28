@@ -33,7 +33,7 @@
     <string name="add_receipt_camera_unavailable">Not available in this prototype</string>
     <string name="add_receipt_camera_help">Opens a camera app and keeps a temporary image in PantryProof’s private cache. No OCR runs.</string>
     <string name="camera_capture_unavailable_title">Camera unavailable</string>
-    <string name="camera_capture_unavailable_body">A camera app could not be opened. You can import an existing image or use the synthetic demo.</string>
+    <string name="camera_capture_unavailable_body">A camera app could not be opened. You can import an image or enter the receipt manually.</string>
     <string name="camera_capture_cancelled_title">Photo not captured</string>
     <string name="camera_capture_cancelled_body">Camera capture was cancelled. No new photo was retained; your previous selection is unchanged.</string>
     <string name="camera_capture_invalid_title">Photo unavailable</string>
@@ -42,6 +42,10 @@
     <string name="add_receipt_demo_help">Opens the deterministic fictional receipt without using a personal image.</string>
     <string name="add_receipt_privacy_title">On-device image input</string>
     <string name="add_receipt_privacy_body">The app renders the image locally for preview. OCR, receipt-field extraction and upload do not run.</string>
+    <string name="receipt_privacy_title">Receipt privacy</string>
+    <string name="receipt_privacy_body">Inventory and receipt history are saved on this device. Automatic processing requires a configured, reachable backend and sends the image only when you start processing. Keep original receipt controls whether to save the photo with its history entry. You can manage inventory and enter receipts offline.</string>
+    <string name="receipt_processing_unavailable">Automatic processing unavailable</string>
+    <string name="receipt_processing_manual_fallback">You can still enter this receipt manually.</string>
 
     <string name="preview_title">Receipt preview</string>
     <string name="preview_step_title">Check the receipt image</string>
@@ -58,7 +62,7 @@
     <string name="preview_remove_image">Remove selected image</string>
     <string name="preview_cancel">Cancel receipt flow</string>
     <string name="preview_image_unavailable_title">Image unavailable</string>
-    <string name="preview_image_unavailable_body">The image can no longer be opened. Choose it again or use the synthetic demo.</string>
+    <string name="preview_image_unavailable_body">The image can no longer be opened. Choose another image or enter the receipt manually.</string>
     <string name="preview_use_demo_instead">Use synthetic demo instead</string>
     <string name="preview_selected_image_description">Locally selected receipt image preview</string>
     <string name="preview_captured_image_description">Temporary camera receipt photo preview</string>

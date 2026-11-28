@@ -205,6 +205,12 @@ class MainActivity : ComponentActivity() {
     private var reviewValidationAttempted = false
     private val reviewValidationErrors = linkedMapOf<String, String>()
     private val inventoryBrowse = InventoryBrowseProjection()
+    private val inventorySourceChoices by lazy {
+        InventoryBrowseProjection.Source.entries.filter { source ->
+            developmentAvailable || (source != InventoryBrowseProjection.Source.BASELINE &&
+                source != InventoryBrowseProjection.Source.RECEIPT_PREVIEW)
+        }
+    }
     private var inventoryResults: LinearLayout? = null
     private var inventorySummary: TextView? = null
     private val inventoryBrowseHandler = Handler(Looper.getMainLooper())
@@ -271,7 +277,8 @@ class MainActivity : ComponentActivity() {
             isAppearanceLightStatusBars = true
             isAppearanceLightNavigationBars = Build.VERSION.SDK_INT >= 26
         }
-        state = PantryUiState(MockReceiptPresentationSource(), ManualInventoryStore(applicationContext))
+        val demoSource = if (developmentAvailable) MockReceiptPresentationSource() else null
+        state = PantryUiState(demoSource, ManualInventoryStore(applicationContext))
         pendingReceiptAcknowledgements = state.recoverConfirmations().orEmpty()
         keepOriginal = reviewPreferences.getBoolean("keepOriginal", false)
         historyQuery = savedInstanceState?.getString("historyQuery").orEmpty()
@@ -292,8 +299,12 @@ class MainActivity : ComponentActivity() {
         pendingCaptureFileName = savedInstanceState?.getString("pendingCaptureFileName")
         fun restoreScreen(name: String): Screen? = when (name) {
             "HOME", "ADD_RECEIPT" -> Screen.INVENTORY
-            Screen.DEVELOPMENT.name, Screen.PROCESSING_DEMO.name ->
+            Screen.DEVELOPMENT.name, Screen.PROCESSING_DEMO.name, Screen.DETAILS.name, Screen.REVIEW.name ->
                 Screen.valueOf(name).takeIf { developmentAvailable }
+            Screen.SELECTED_PROCESSING.name -> if (developmentAvailable) Screen.SELECTED_PROCESSING else Screen.PREVIEW
+            Screen.T09_PROCESSING.name -> if (developmentAvailable && T09ProcessingConfig.isCapable(packageName)) {
+                Screen.T09_PROCESSING
+            } else Screen.PREVIEW
             else -> runCatching { Screen.valueOf(name) }.getOrNull()
         }
         currentScreen = savedInstanceState?.getString("currentScreen")?.let(::restoreScreen) ?: Screen.INVENTORY
@@ -1563,8 +1574,11 @@ class MainActivity : ComponentActivity() {
                 startManualReceipt()
             })
             add(space(8))
-            add(ui.banner(getString(R.string.add_receipt_privacy_title),
-                getString(R.string.add_receipt_privacy_body), PantryBannerTone.INFO))
+            add(ui.banner(
+                getString(if (developmentAvailable) R.string.add_receipt_privacy_title else R.string.receipt_privacy_title),
+                getString(if (developmentAvailable) R.string.add_receipt_privacy_body else R.string.receipt_privacy_body),
+                PantryBannerTone.INFO,
+            ))
             if (developmentAvailable) {
                 add(ui.actionButton(getString(R.string.add_receipt_demo), PantryActionStyle.TERTIARY,
                     viewId = R.id.add_use_demo, iconResource = R.drawable.ic_sage_flask) {
@@ -1751,7 +1765,7 @@ class MainActivity : ComponentActivity() {
     private fun renderPreview() = setScreen(getString(R.string.preview_title), true) {
         val uri = selectedImageUri
         val imageSource = selectedImageSource
-        val liveAvailable = T09ProcessingConfig.isCapable(packageName) && T09ProcessingConfig.isConfigured() &&
+        val liveAvailable = developmentAvailable && T09ProcessingConfig.isCapable(packageName) && T09ProcessingConfig.isConfigured() &&
             NetworkSecurityPolicy.getInstance().isCleartextTrafficPermitted(T09ProcessingConfig.HOST)
         if (liveAvailable || (imageSource == null && state.presentationResult is ReceiptPresentationUiResult.Available)) {
             add(ui.progressHeader(1, getString(R.string.v5_step_preview)))
@@ -1759,7 +1773,7 @@ class MainActivity : ComponentActivity() {
         }
         val previewBitmap = uri?.let(::decodePreviewBitmap)
         when {
-            imageSource == null -> {
+            imageSource == null && developmentAvailable -> {
                 val presentation = state.presentationResult
                 if (presentation is ReceiptPresentationUiResult.Available) {
                     add(syntheticReceiptPreview(presentation.receipt))
@@ -1773,17 +1787,25 @@ class MainActivity : ComponentActivity() {
                 }
                 add(ui.actionButton(getString(R.string.preview_choose_image), PantryActionStyle.SECONDARY) { launchImagePicker() })
             }
-            uri == null || previewBitmap == null -> {
+            imageSource == null || uri == null || previewBitmap == null -> {
                 add((imageInputNotice?.let(::imageInputNoticePanel) ?: ui.statePanel(
                     getString(R.string.preview_image_unavailable_title),
                     getString(R.string.preview_image_unavailable_body), PantryBannerTone.ERROR,
                 )).apply { id = R.id.preview_image_error })
-                add(ui.actionButton(getString(R.string.selected_processing_action), PantryActionStyle.SECONDARY,
-                    enabled = false, viewId = R.id.preview_process_selected) {})
                 sticky(ui.actionButton(getString(R.string.preview_choose_another), PantryActionStyle.PRIMARY,
                     viewId = R.id.preview_choose_another) { launchImagePicker() })
-                add(ui.actionButton(getString(R.string.preview_use_demo_instead), PantryActionStyle.TERTIARY,
-                    viewId = R.id.preview_use_demo) { switchToSyntheticDemo(); render() })
+                if (developmentAvailable) {
+                    add(ui.actionButton(getString(R.string.selected_processing_action), PantryActionStyle.SECONDARY,
+                        enabled = false, viewId = R.id.preview_process_selected) {})
+                    add(ui.actionButton(getString(R.string.preview_use_demo_instead), PantryActionStyle.TERTIARY,
+                        viewId = R.id.preview_use_demo) { switchToSyntheticDemo(); render() })
+                } else {
+                    add(ui.actionButton(getString(R.string.manual_start_action), PantryActionStyle.TERTIARY,
+                        viewId = R.id.preview_continue) {
+                        switchToSyntheticDemo()
+                        startManualReceipt()
+                    })
+                }
             }
             else -> {
                 add(selectedImagePreview(previewBitmap, imageSource))
@@ -1796,7 +1818,7 @@ class MainActivity : ComponentActivity() {
                     }.apply { contentDescription = getString(R.string.preview_choose_another) },
                     ui.compactToolbarAction(getString(R.string.sage_remove), R.drawable.ic_sage_trash, R.id.preview_remove_image) {
                         switchToSyntheticDemo()
-                        render()
+                        if (developmentAvailable) render() else goBack()
                     }.apply { contentDescription = getString(R.string.preview_remove_image) },
                 ))
                 imageInputNotice?.let { notice ->
@@ -1816,10 +1838,20 @@ class MainActivity : ComponentActivity() {
                 if (selectedImageCrop != null) {
                     add(bodyText(getString(R.string.crop_applied)).apply { id = R.id.preview_crop_status })
                 }
+                add(originalRetentionChoice())
+                val manual = ui.actionButton(getString(R.string.manual_start_action),
+                    if (developmentAvailable) PantryActionStyle.TERTIARY else PantryActionStyle.PRIMARY,
+                    viewId = R.id.preview_continue) { startManualReceipt() }
+                if (!developmentAvailable) {
+                    add(space(8))
+                    add(ui.statePanel(getString(R.string.receipt_processing_unavailable),
+                        getString(R.string.receipt_processing_manual_fallback), PantryBannerTone.INFO))
+                    sticky(manual)
+                    return@setScreen
+                }
                 val test = ui.actionButton(getString(R.string.selected_processing_action),
                     if (liveAvailable) PantryActionStyle.SECONDARY else PantryActionStyle.PRIMARY,
                     viewId = R.id.preview_process_selected) { navigate(Screen.SELECTED_PROCESSING) }
-                add(originalRetentionChoice())
                 if (liveAvailable) {
                     add(space(8))
                     add(test)
@@ -1835,10 +1867,7 @@ class MainActivity : ComponentActivity() {
                     sticky(test)
                 }
                 add(space(8))
-                add(ui.actionButton(getString(R.string.manual_start_action), PantryActionStyle.TERTIARY,
-                    viewId = R.id.preview_continue) {
-                    startManualReceipt()
-                })
+                add(manual)
             }
         }
     }
@@ -3337,8 +3366,10 @@ class MainActivity : ComponentActivity() {
         }
         val filter = ui.iconButton(R.drawable.ic_sage_filter, getString(R.string.inventory_filter_label), R.id.inventory_filter) {
             val anchor = findViewById<View>(R.id.inventory_filter) ?: return@iconButton
-            ui.showChoicePopup(anchor, filterLabels, inventoryBrowse.source.ordinal, R.id.inventory_filter_choices) { position ->
-                val selected = InventoryBrowseProjection.Source.values()[position]
+            val availableLabels = inventorySourceChoices.map { filterLabels[it.ordinal] }.toTypedArray()
+            ui.showChoicePopup(anchor, availableLabels, inventorySourceChoices.indexOf(inventoryBrowse.source),
+                R.id.inventory_filter_choices) { position ->
+                val selected = inventorySourceChoices[position]
                 if (selected != inventoryBrowse.source) {
                     inventoryBrowse.source = selected
                     matchingInventoryGroupOverrides.clear()
@@ -4512,7 +4543,7 @@ class MainActivity : ComponentActivity() {
         }.getOrDefault(InventoryBrowseProjection.Sort.ORIGINAL)
         inventoryBrowse.source = runCatching {
             InventoryBrowseProjection.Source.valueOf(bundle.getString("inventoryBrowseSource").orEmpty())
-        }.getOrDefault(InventoryBrowseProjection.Source.ALL)
+        }.getOrNull()?.takeIf { it in inventorySourceChoices } ?: InventoryBrowseProjection.Source.ALL
         val restoredReceipt = readReceipt(bundle, "receipt")
         val restoredInventory = readInventory(bundle)
         if (restoredInventory != null) {
