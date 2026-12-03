@@ -193,8 +193,8 @@ dependencies {
     if (buildOnDevice) {
         for (name in listOf("releaseImplementation", "onDeviceImplementation")) {
             add(name, project(":ondevice"))
-            add(name, "com.microsoft.onnxruntime:onnxruntime-android:1.21.0")
-            add(name, "org.opencv:opencv:4.10.0")
+            add(name, "com.microsoft.onnxruntime:onnxruntime-android:1.21.1")
+            add(name, "org.opencv:opencv:4.12.0")
         }
     }
 }
