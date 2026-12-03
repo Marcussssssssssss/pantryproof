@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <item name="live_review_add_purchased_item" type="id" />
+    <string name="live_review_add_purchased_item">Add purchased item</string>
+    <string name="live_review_purchased_items_count">Purchased items (%1$d)</string>
+    <string name="live_review_inclusion_counts">%1$d included · %2$d excluded from inventory</string>
+    <string name="live_review_inventory_details">Inventory details</string>
+    <string name="live_review_receipt_details">Receipt details</string>
+    <string name="live_review_include_inventory">Include in inventory</string>
+</resources>

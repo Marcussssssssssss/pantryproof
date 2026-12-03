@@ -40,11 +40,10 @@
     <string name="camera_capture_invalid_body">The camera did not return a readable image. Try taking the photo again or import an image.</string>
     <string name="add_receipt_demo">Use synthetic demo</string>
     <string name="add_receipt_demo_help">Opens the deterministic fictional receipt without using a personal image.</string>
-    <string name="add_receipt_privacy_title">On-device image input</string>
-    <string name="add_receipt_privacy_body">The app previews the image locally. In the companion-enabled build, tapping Process receipt sends the prepared image to your configured companion.</string>
     <string name="receipt_privacy_title">Receipt privacy</string>
-    <string name="receipt_privacy_body">Inventory and receipt history are saved on this device. Automatic processing requires a configured, reachable backend and sends the image only when you start processing. Keep original receipt controls whether to save the photo with its history entry. You can manage inventory and enter receipts offline.</string>
-    <string name="on_device_receipt_privacy_body">Receipt processing, Inventory and Receipt History stay on this device. Choose Keep original receipt to save the photo with its history entry.</string>
+    <string name="receipt_privacy_body">Inventory and receipt history stay on this device. Turn on Keep original receipt to save the image with its history entry. Manual entry works offline.</string>
+    <string name="on_device_receipt_privacy_body">Receipt processing, inventory and receipt history stay on this device. Turn on Keep original receipt to save the image with its history entry. Processing can use the image even when saving it is off.</string>
+    <string name="add_receipt_privacy_body">The app previews images locally. When you start processing, the prepared image is sent to your configured companion. Inventory and receipt history stay on this device. Turn on Keep original receipt to save the image with its history entry.</string>
     <string name="receipt_processing_unavailable">Automatic processing unavailable</string>
     <string name="receipt_processing_manual_fallback">You can still enter this receipt manually.</string>
 
@@ -53,10 +52,7 @@
     <string name="preview_step_description">Confirm the source before continuing.</string>
     <string name="preview_synthetic_status">Synthetic demo</string>
     <string name="preview_synthetic_status_body">This illustrated receipt is fictional and deterministic.</string>
-    <string name="preview_local_status">Local image · Not processed</string>
-    <string name="preview_local_status_body">No OCR or field extraction has run on this image.</string>
-    <string name="preview_camera_status">Camera photo · Not processed</string>
-    <string name="preview_camera_status_body">This temporary photo remains local. No OCR or field extraction has run.</string>
+    <string name="preview_companion_disclosure">With a companion connected, Process receipt sends only the prepared image to that companion.</string>
     <string name="preview_view_sample_fields">View sample receipt fields</string>
     <string name="preview_choose_image">Choose receipt image</string>
     <string name="preview_choose_another">Choose another image</string>
@@ -484,7 +480,7 @@
     <string name="manual_original_unavailable">The original image is unavailable. Turn off image retention to save the receipt details.</string>
     <string name="history_manual_source">Manual entry</string>
     <string name="keep_original_label">Keep original receipt</string>
-    <string name="keep_original_on">Save image to receipt history</string>
+    <string name="keep_original_on">Save image with receipt history</string>
     <string name="keep_original_off">Save receipt details only</string>
     <string name="inventory_categories">Product categories</string>
     <string name="inventory_category_value">Category: %1$s</string>

@@ -1,0 +1,5 @@
+<resources>
+    <item name="v54_stock_details_editor" type="id" />
+    <item name="v54_stock_details_toggle" type="id" />
+    <string name="v54_inventory_minimum_summary">Minimum stock: %1$s</string>
+</resources>

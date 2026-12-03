@@ -37,6 +37,7 @@ import androidx.test.espresso.intent.matcher.IntentMatchers.hasExtraWithKey
 import androidx.test.espresso.intent.matcher.IntentMatchers.hasFlag
 import androidx.test.espresso.intent.matcher.IntentMatchers.anyIntent
 import androidx.test.espresso.matcher.RootMatchers.isDialog
+import androidx.test.espresso.matcher.ViewMatchers.isChecked
 import androidx.test.espresso.matcher.ViewMatchers.isCompletelyDisplayed
 import androidx.test.espresso.matcher.ViewMatchers.isEnabled
 import androidx.test.espresso.matcher.ViewMatchers.isDisplayed
@@ -155,13 +156,15 @@ class PantryProofImageBoundaryInstrumentedTest {
             assertEquals("content", capturedOutput.get().scheme)
             assertEquals("${context.packageName}.fileprovider", capturedOutput.get().authority)
             onView(withId(R.id.screen_preview)).check(matches(isDisplayed()))
-            onView(withText(R.string.preview_camera_status)).check(matches(isDisplayed()))
-            onView(withText(R.string.preview_camera_status_body)).check(matches(isDisplayed()))
+            onView(withText(R.string.keep_original_off)).check(matches(isDisplayed()))
             onView(withId(R.id.preview_selected_image)).check(matches(isDisplayed()))
             onView(withText("Demo Grocery Store (Synthetic)")).check(doesNotExist())
+            onView(withId(R.id.keep_receipt_original)).perform(click()).check(matches(isChecked()))
+            onView(withText(R.string.keep_original_on)).check(matches(isDisplayed()))
 
             activityRule.scenario.recreate()
-            onView(withText(R.string.preview_camera_status)).check(matches(isDisplayed()))
+            onView(withId(R.id.keep_receipt_original)).check(matches(isChecked())).perform(click())
+            onView(withText(R.string.keep_original_off)).check(matches(isDisplayed()))
             onView(withId(R.id.preview_selected_image)).check(matches(isDisplayed()))
 
             onView(withId(R.id.preview_continue)).perform(sageScrollTo(), click())
@@ -184,7 +187,7 @@ class PantryProofImageBoundaryInstrumentedTest {
 
         onView(withId(R.id.home_add_receipt)).perform(click())
         onView(withId(R.id.add_capture_image)).perform(scrollTo(), click())
-        onView(withText(R.string.preview_camera_status)).check(matches(isDisplayed()))
+        onView(withId(R.id.preview_selected_image)).check(matches(isDisplayed()))
         assertEquals(1, cameraFixtures().size)
 
         val unavailableUri = Uri.parse("content://com.pantryproof.prototype.test/revoked-image.png")
@@ -199,7 +202,6 @@ class PantryProofImageBoundaryInstrumentedTest {
 
         onView(withId(R.id.screen_preview)).check(matches(isDisplayed()))
         onView(withText(R.string.preview_image_unavailable_title)).check(matches(isDisplayed()))
-        onView(withText(R.string.preview_camera_status)).perform(sageScrollTo()).check(matches(isDisplayed()))
         onView(withId(R.id.preview_selected_image)).perform(sageScrollTo()).check(matches(isDisplayed()))
         assertEquals(1, cameraFixtures().size)
         assertTrue(context.contentResolver.persistedUriPermissions.none {
@@ -263,7 +265,6 @@ class PantryProofImageBoundaryInstrumentedTest {
             pickerUri.set(invalidUri)
             onView(withId(R.id.preview_choose_another)).perform(sageScrollTo(), click())
             onView(withText(R.string.preview_image_unavailable_title)).check(matches(isDisplayed()))
-            onView(withText(R.string.preview_local_status)).check(matches(isDisplayed()))
             onView(withId(R.id.preview_selected_image)).check(matches(isDisplayed()))
             assertTrue(context.contentResolver.persistedUriPermissions.none { it.uri == invalidUri })
 
@@ -300,11 +301,11 @@ class PantryProofImageBoundaryInstrumentedTest {
 
             onView(withId(R.id.home_add_receipt)).perform(click())
             onView(withId(R.id.add_import_image)).perform(scrollTo(), click())
-            onView(withText(R.string.preview_local_status)).check(matches(isDisplayed()))
+            onView(withId(R.id.preview_selected_image)).check(matches(isDisplayed()))
 
             activityRule.scenario.recreate()
             onView(withId(R.id.screen_preview)).check(matches(isDisplayed()))
-            onView(withText(R.string.preview_local_status)).check(matches(isDisplayed()))
+            onView(withId(R.id.preview_selected_image)).check(matches(isDisplayed()))
 
             onView(withId(R.id.preview_continue)).perform(sageScrollTo(), click())
             onView(withText(R.string.v51_manual_source)).check(matches(isDisplayed()))

@@ -136,7 +136,7 @@ class PantryProofSessionJourneyAssuranceInstrumentedTest {
         stubGallery(image())
         val initial = session()
         openGalleryFromHome()
-        onView(withText(R.string.preview_local_status)).check(matches(isDisplayed()))
+        onView(withId(R.id.preview_selected_image)).check(matches(isDisplayed()))
         cropLeftHalf()
         prepareSelected()
         scenario!!.onActivity { a ->
@@ -208,7 +208,7 @@ class PantryProofSessionJourneyAssuranceInstrumentedTest {
         }
         onView(withId(R.id.home_add_receipt)).perform(sageScrollTo(), click())
         onView(withId(R.id.add_capture_image)).perform(scrollTo(), click())
-        onView(withText(R.string.preview_camera_status)).check(matches(isDisplayed()))
+        onView(withId(R.id.preview_selected_image)).check(matches(isDisplayed()))
         ownedCaptures.addAll(captures().filterNot { it.name in previousCaptureNames })
         assertEquals(1, ownedCaptures.size)
         prepareSelected()

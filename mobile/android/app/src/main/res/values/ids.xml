@@ -19,7 +19,6 @@
     <item name="preview_continue" type="id" />
     <item name="preview_choose_another" type="id" />
     <item name="preview_use_demo" type="id" />
-    <item name="preview_source_status" type="id" />
     <item name="preview_selected_image" type="id" />
     <item name="preview_zoom_in" type="id" />
     <item name="preview_zoom_out" type="id" />

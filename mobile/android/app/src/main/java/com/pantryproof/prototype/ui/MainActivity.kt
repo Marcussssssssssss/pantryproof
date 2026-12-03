@@ -1204,28 +1204,50 @@ class MainActivity : ComponentActivity() {
             }
             add(sections.add("receipt", "Store, date and total", receiptFields, subtitle = draft.storeName.displayed))
             add(space(8))
+            val addItem = ui.iconButton(R.drawable.ic_sage_plus, getString(R.string.live_review_add_purchased_item),
+                R.id.live_review_add_purchased_item) {
+                showAddPurchasedItem(draft)
+            }.apply {
+                ui.styleFilterControl(this, active = true)
+                isSelected = false
+            }
+            add(sectionBar(getString(R.string.live_review_purchased_items_count, draft.items.size), addItem))
             val included = bodyText("").apply { accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }
             fun updateCounts() {
                 val count = draft.items.count { it.selected }
-                included.text = "$count included · ${draft.items.size - count} excluded from inventory"
+                included.text = getString(R.string.live_review_inclusion_counts, count, draft.items.size - count)
             }
             updateCounts()
             add(included)
-            add(ui.actionButton("Add purchased item", PantryActionStyle.SECONDARY) { showAddPurchasedItem(draft) })
+            add(space(8))
             if (draft.removed.isNotEmpty()) {
                 add(ui.actionButton("Restore removed items", PantryActionStyle.TERTIARY) { showRemovedReceiptItems(draft) })
             }
             draft.items.forEachIndexed { index, item ->
                 val itemFields = LinearLayout(this@MainActivity).apply {
                     orientation = LinearLayout.VERTICAL
+                    addView(sectionTitle(getString(R.string.live_review_inventory_details)))
+                    val inventoryDetails = LinearLayout(this@MainActivity).apply {
+                        orientation = LinearLayout.VERTICAL
+                        visibility = if (item.selected) View.VISIBLE else View.GONE
+                        addView(inventoryUnitChoice(item.inventoryUnit) { item.inventoryUnit = it })
+                        addView(space(8))
+                        addView(inventoryCategoryChoice(item.inventoryCategory) { item.inventoryCategory = it })
+                    }
                     addView(CheckBox(this@MainActivity).apply {
-                        text = "Include in inventory"
-                        contentDescription = "Include item ${index + 1} in inventory"
+                        text = getString(R.string.live_review_include_inventory)
+                        contentDescription = getString(R.string.live_review_include_item, index + 1)
                         minHeight = dp(48)
                         isChecked = item.selected
-                        setOnCheckedChangeListener { _, checked -> item.selected = checked; updateCounts() }
+                        setOnCheckedChangeListener { _, checked ->
+                            item.selected = checked
+                            inventoryDetails.visibility = if (checked) View.VISIBLE else View.GONE
+                            updateCounts()
+                        }
                     })
-                    addView(inventoryUnitChoice(item.inventoryUnit) { item.inventoryUnit = it })
+                    addView(inventoryDetails)
+                    addView(space(12))
+                    addView(sectionTitle(getString(R.string.live_review_receipt_details)))
                     item.allFields.forEach { addView(reviewFieldRow(draft, it)) }
                     review.pantryMappings.firstOrNull { it.rowId == item.rowId }?.selection?.let { mapping ->
                         if (item.description.displayed == item.description.backend?.selected?.canonical &&
@@ -1239,7 +1261,9 @@ class MainActivity : ComponentActivity() {
                         if (liveReviewDraft === draft && draft.remove(item)) preserveReviewScroll()
                     })
                 }
-                add(sections.add(item.rowId, "Item ${index + 1}", itemFields, subtitle = item.description.displayed))
+                add(sections.add(item.rowId, "Item ${index + 1}", itemFields, subtitle = item.description.displayed).apply {
+                    tag = "live-section:${item.rowId}"
+                })
                 add(space(8))
             }
             add(CheckBox(this@MainActivity).apply {
@@ -1291,7 +1315,7 @@ class MainActivity : ComponentActivity() {
     private fun showAddPurchasedItem(draft: LiveReceiptReviewDraft) {
         val form = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(8), dp(20), dp(8))
+            setPadding(dp(20), dp(8), dp(20), dp(12))
         }
         val roles = listOf(ReceiptFieldRole.ITEM_DESCRIPTION, ReceiptFieldRole.QUANTITY,
             ReceiptFieldRole.UNIT_PRICE, ReceiptFieldRole.LINE_TOTAL)
@@ -1308,7 +1332,27 @@ class MainActivity : ComponentActivity() {
             form.addView(control.container)
             control.field
         }
-        val dialog = AlertDialog.Builder(this).setTitle("Add purchased item")
+        var unit = InventoryUnit.UNKNOWN
+        var category = InventoryCategory.UNCATEGORIZED
+        val inventoryDetails = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            addView(inventoryUnitChoice(unit) { unit = it })
+            addView(space(8))
+            addView(inventoryCategoryChoice(category) { category = it })
+        }
+        val include = CheckBox(this).apply {
+            text = getString(R.string.live_review_include_inventory)
+            minHeight = dp(48)
+            setOnCheckedChangeListener { _, checked ->
+                inventoryDetails.visibility = if (checked) View.VISIBLE else View.GONE
+            }
+        }
+        form.addView(space(12))
+        form.addView(sectionTitle(getString(R.string.live_review_inventory_details)))
+        form.addView(include)
+        form.addView(inventoryDetails)
+        val dialog = AlertDialog.Builder(this).setTitle(R.string.live_review_add_purchased_item)
             .setView(ScrollView(this).apply { addView(form) })
             .setNegativeButton(android.R.string.cancel, null).setPositiveButton("Add item", null).show()
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
@@ -1320,8 +1364,14 @@ class MainActivity : ComponentActivity() {
                     requestFocus()
                 }
                 is LiveReceiptReviewDraft.AddedItem.Ready -> {
+                    result.item.selected = include.isChecked
+                    result.item.inventoryUnit = unit
+                    result.item.inventoryCategory = category
+                    liveCollapsed.remove(result.item.rowId)
                     dialog.dismiss()
-                    preserveReviewScroll()
+                    render()
+                    val section = screenScrollView?.findViewWithTag<View>("live-section:${result.item.rowId}")
+                    section?.post { section.requestRectangleOnScreen(Rect(0, 0, section.width, dp(64)), true) }
                 }
                 LiveReceiptReviewDraft.AddedItem.Inactive -> dialog.dismiss()
             }
@@ -1348,13 +1398,14 @@ class MainActivity : ComponentActivity() {
         val backend = requireNotNull(field.backend)
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(8), dp(20), dp(8))
+            setPadding(dp(20), dp(8), dp(20), dp(12))
         }
         val dialog = AlertDialog.Builder(this).setTitle(reviewRoleLabel(backend.role))
             .setView(ScrollView(this).apply { addView(content) })
             .setNegativeButton(android.R.string.cancel, null).create()
-        fun action(label: String, block: () -> Unit) {
-            content.addView(ui.actionButton(label, PantryActionStyle.SECONDARY) {
+        fun action(label: String, style: PantryActionStyle, block: () -> Unit) {
+            content.addView(space(8))
+            content.addView(ui.actionButton(label, style) {
                 if (liveReviewDraft !== draft) return@actionButton
                 dialog.dismiss()
                 block()
@@ -1365,20 +1416,34 @@ class MainActivity : ComponentActivity() {
             LiveReceiptReviewDraft.CandidateSource.SELECTED_PRE_REVIEW, selected.id, state.currentLocalDate(),
         )
         val value = offer?.value ?: selected.canonical ?: selected.raw ?: "Missing"
-        content.addView(bodyText("Proposed Pipeline value · $value"))
-        if (offer != null) {
-            action("Accept value") {
+        content.addView(ui.card(R.color.pantry_surface) {
+            addView(TextView(context, null, 0, R.style.TextAppearance_PantryProof_Label).apply {
+                text = getString(R.string.live_review_suggested_value)
+            })
+            addView(bodyText(value))
+        })
+        if (offer?.value != null) {
+            action("Accept value", PantryActionStyle.PRIMARY) {
                 if (field.accept(offer, state.currentLocalDate())) preserveReviewScroll()
             }
         }
         addFieldSourceRegion(content, draft, selected.tokenIds)
-        content.addView(divider())
-        action("Edit value") { editLiveReviewField(field) }
-        if (backend.role == ReceiptFieldRole.UNIT_PRICE) {
-            action("I checked that no unit price was printed") { field.markPriceNotPrinted(); preserveReviewScroll() }
+        action("Edit value", if (offer?.value == null) PantryActionStyle.PRIMARY else PantryActionStyle.SECONDARY) {
+            editLiveReviewField(field)
         }
-        action("Reject this field") { field.reject(); preserveReviewScroll() }
-        action("Leave unresolved") { field.leaveUnresolved(); preserveReviewScroll() }
+        if (backend.role == ReceiptFieldRole.UNIT_PRICE) {
+            action("I checked that no unit price was printed", PantryActionStyle.SECONDARY) {
+                field.markPriceNotPrinted()
+                preserveReviewScroll()
+            }
+            if (offer?.absence != null) {
+                action(getString(R.string.live_review_accept_missing_unit_price), PantryActionStyle.TERTIARY) {
+                    if (field.accept(offer, state.currentLocalDate())) preserveReviewScroll()
+                }
+            }
+        }
+        action("Reject this field", PantryActionStyle.DESTRUCTIVE) { field.reject(); preserveReviewScroll() }
+        action("Leave unresolved", PantryActionStyle.TERTIARY) { field.leaveUnresolved(); preserveReviewScroll() }
         dialog.show()
     }
 
@@ -1398,6 +1463,7 @@ class MainActivity : ComponentActivity() {
         if (tokens.isEmpty()) return
         val bitmap = preparedLiveImage?.bitmap
         val current = selectedProcessingController?.state as? ReceiptProcessingLifecycle.State.Finished
+        content.addView(space(8))
         if (current?.request !== draft.request || bitmap == null || bitmap.width != ocr.width || bitmap.height != ocr.height) {
             content.addView(bodyText("Source region unavailable"))
             return
@@ -1697,17 +1763,8 @@ class MainActivity : ComponentActivity() {
                 switchToSyntheticDemo()
                 startManualReceipt()
             })
-            add(space(8))
-            add(ui.banner(
-                getString(if (developmentAvailable) R.string.add_receipt_privacy_title else R.string.receipt_privacy_title),
-                getString(when {
-                    onDeviceProvider != null -> R.string.on_device_receipt_privacy_body
-                    developmentAvailable -> R.string.add_receipt_privacy_body
-                    else -> R.string.receipt_privacy_body
-                }),
-                PantryBannerTone.INFO,
-            ))
             if (developmentAvailable) {
+                add(space(8))
                 add(ui.actionButton(getString(R.string.add_receipt_demo), PantryActionStyle.TERTIARY,
                     viewId = R.id.add_use_demo, iconResource = R.drawable.ic_sage_flask) {
                     inventorySheet?.dismiss()
@@ -1716,7 +1773,25 @@ class MainActivity : ComponentActivity() {
                 })
             }
         }
-        showInventorySheet(getString(R.string.add_receipt_title), content)
+        val privacy = ui.iconButton(
+            R.drawable.ic_sage_info, getString(R.string.receipt_privacy_title), R.id.add_receipt_privacy,
+        ) {
+            showReceiptPrivacy()
+        }
+        showInventorySheet(getString(R.string.add_receipt_title), content, headerAction = privacy)
+    }
+
+    private fun showReceiptPrivacy() {
+        val message = when {
+            onDeviceProvider != null -> R.string.on_device_receipt_privacy_body
+            receiptProcessingConfiguration() != null -> R.string.add_receipt_privacy_body
+            else -> R.string.receipt_privacy_body
+        }
+        AlertDialog.Builder(this)
+            .setTitle(R.string.receipt_privacy_title)
+            .setMessage(message)
+            .setPositiveButton(android.R.string.ok, null)
+            .show()
     }
 
     private fun launchImagePicker() {
@@ -1938,6 +2013,12 @@ class MainActivity : ComponentActivity() {
                 }
             }
             else -> {
+                add(originalRetentionChoice())
+                add(space(8))
+                if (!forDevelopment && configuration != null) {
+                    add(bodyText(getString(R.string.preview_companion_disclosure)))
+                    add(space(8))
+                }
                 add(selectedImagePreview(previewBitmap, imageSource))
                 add(receiptToolbar(
                     ui.compactToolbarAction(getString(R.string.sage_crop), R.drawable.ic_sage_crop, R.id.preview_crop_receipt) {
@@ -1955,20 +2036,9 @@ class MainActivity : ComponentActivity() {
                     add(imageInputNoticePanel(notice).apply { id = R.id.image_input_notice })
                     add(space(8))
                 }
-                add(LinearLayout(this@MainActivity).apply {
-                    id = R.id.preview_source_status
-                    orientation = LinearLayout.VERTICAL
-                    addView(bodyText(getString(if (imageSource == LocalImageSource.CAMERA)
-                        R.string.preview_camera_status else R.string.preview_local_status)).apply {
-                        setTextColor(ui.color(R.color.pantry_primary))
-                    })
-                    addView(bodyText(getString(if (imageSource == LocalImageSource.CAMERA)
-                        R.string.preview_camera_status_body else R.string.preview_local_status_body)))
-                })
                 if (selectedImageCrop != null) {
                     add(bodyText(getString(R.string.crop_applied)).apply { id = R.id.preview_crop_status })
                 }
-                add(originalRetentionChoice())
                 val processAvailable = onDeviceProvider != null || forDevelopment || configuration != null
                 val manual = ui.actionButton(getString(R.string.manual_start_action),
                     if (processAvailable) PantryActionStyle.TERTIARY else PantryActionStyle.PRIMARY,
@@ -2001,11 +2071,16 @@ class MainActivity : ComponentActivity() {
     private fun originalRetentionChoice(): View = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
         fun explanation() = getString(if (keepOriginal) R.string.keep_original_on else R.string.keep_original_off)
-        val details = bodyText(explanation())
+        val details = bodyText(explanation()).apply {
+            setTextColor(ui.color(R.color.pantry_on_surface_variant))
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        }
         addView(android.widget.Switch(this@MainActivity).apply {
             id = R.id.keep_receipt_original
             text = getString(R.string.keep_original_label)
+            setTextAppearance(R.style.TextAppearance_PantryProof_ItemTitle)
             minHeight = dp(48)
+            switchPadding = dp(12)
             isChecked = keepOriginal
             setOnCheckedChangeListener { _, enabled ->
                 keepOriginal = enabled
@@ -3561,10 +3636,15 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun showInventorySheet(
-        title: String, content: View, footer: View? = null, onDismiss: (() -> Unit)? = null,
+        title: String,
+        content: View,
+        footer: View? = null,
+        headerAction: View? = null,
+        pinnedContent: View? = null,
+        onDismiss: (() -> Unit)? = null,
     ): Dialog {
         lateinit var sheet: Dialog
-        sheet = ui.bottomSheet(title, content, footer) {
+        sheet = ui.bottomSheet(title, content, footer, headerAction = headerAction, pinnedContent = pinnedContent) {
             inventorySheets.remove(sheet)
             updateScanVisibility()
             onDismiss?.invoke()
@@ -4026,19 +4106,11 @@ class MainActivity : ComponentActivity() {
             else -> sourceLabel
         }
         if (item.state.isNotBlank() && item.state != sourceState) body.addView(bodyText(item.state))
-        if (durable) {
-            body.addView(bodyText(getString(R.string.inventory_category_value, inventoryCategoryLabel(item.household.category))))
-            item.household.expiryDate?.let {
-                body.addView(bodyText(getString(R.string.inventory_expiry_summary, PurchaseDateInput.display(it))))
-            }
-        }
         body.addView(space(8))
         val quantity = TextView(this, null, 0, R.style.TextAppearance_PantryProof_Display).apply {
             this.id = if (item.id == "stock-rice") R.id.inventory_stock_rice_value else View.NO_ID
             gravity = Gravity.CENTER
         }
-        val label = bodyText(getString(R.string.sage_quantity))
-        body.addView(label)
         val maximum = item.unit.maximum
         lateinit var decrease: View
         lateinit var increase: View
@@ -4071,11 +4143,20 @@ class MainActivity : ComponentActivity() {
             }.apply { this.tag = "$tag:$id" }
         decrease = step(-1, "−", R.string.inventory_decrease, R.id.inventory_stock_rice_decrease, "inventory-decrease")
         increase = step(1, "+", R.string.inventory_increase, R.id.inventory_stock_rice_increase, "inventory-increase")
-        body.addView(ui.quantityStepper(decrease, quantity, increase))
+        val quantitySection = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(bodyText(getString(R.string.sage_quantity)).apply { gravity = Gravity.CENTER })
+            addView(ui.quantityStepper(decrease, quantity, increase))
+        }
+        // On shorter or large-text layouts keep the quantity scrollable to leave room for the editor and IME.
+        val pinQuantity = durable && resources.configuration.screenHeightDp >= 500 && !ui.stacked()
+        if (!pinQuantity) body.addView(quantitySection)
         updateQuantity()
+        val managementActions = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val saveStockDetails = if (durable) addStockMetadataEditor(body, item, managementActions) else null
         if (canEditInventory(id)) {
-            body.addView(space(12))
-            body.addView(ui.actionButton(getString(R.string.inventory_edit_item), PantryActionStyle.PRIMARY,
+            managementActions.addView(space(12))
+            managementActions.addView(ui.actionButton(getString(R.string.inventory_edit_item), PantryActionStyle.PRIMARY,
                 iconResource = R.drawable.ic_sage_edit) {
                 state.inventory.firstOrNull { it.id == id }?.let { current ->
                     showInventoryItemEditor(current) { sheet.dismiss() }
@@ -4084,19 +4165,18 @@ class MainActivity : ComponentActivity() {
                 tag = "inventory-edit:$id"
                 contentDescription = getString(R.string.inventory_edit_item_description, item.name)
             })
-            body.addView(ui.actionButton(getString(R.string.inventory_delete_item), PantryActionStyle.DESTRUCTIVE,
+            managementActions.addView(ui.actionButton(getString(R.string.inventory_delete_item), PantryActionStyle.DESTRUCTIVE,
                 iconResource = R.drawable.ic_sage_trash) {
                 confirmInventoryDeletion(item) { sheet.dismiss() }
             }.apply {
                 tag = "inventory-delete:$id"
                 contentDescription = getString(R.string.inventory_delete_item_description, item.name)
             })
-        } else if (ManualInventoryStore.isDurableRowId(id)) {
-            body.addView(ui.actionButton(getString(R.string.inventory_edit_metadata), PantryActionStyle.SECONDARY) {
-                state.inventory.firstOrNull { it.id == id }?.let { current -> showStockMetadataEditor(current, sheet::dismiss) }
-            })
         }
-        sheet = showInventorySheet(item.name, body, onDismiss = { restoreInventoryRowFocus(id, restoreKeyboard, restoreReader) })
+        body.addView(managementActions)
+        sheet = showInventorySheet(item.name, body, saveStockDetails, pinnedContent = quantitySection.takeIf { pinQuantity }) {
+            restoreInventoryRowFocus(id, restoreKeyboard, restoreReader)
+        }
     }
 
     private fun inventoryUnitChoice(
@@ -4191,22 +4271,71 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun showStockMetadataEditor(item: InventoryItem, onSaved: () -> Unit) {
-        val form = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+    private fun addStockMetadataEditor(body: LinearLayout, item: InventoryItem, managementActions: View): View {
+        val summary = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        fun showSummary(stock: InventoryItem) {
+            summary.removeAllViews()
+            val details = stock.household
+            summary.addView(bodyText(getString(R.string.inventory_category_value, inventoryCategoryLabel(details.category))))
+            details.expiryDate?.let {
+                summary.addView(bodyText(getString(R.string.inventory_expiry_summary, PurchaseDateInput.display(it))))
+            }
+            details.minimumStock?.let {
+                summary.addView(bodyText(getString(R.string.v54_inventory_minimum_summary, stock.unit.quantityLabel(it))))
+            }
+        }
+        showSummary(item)
+        body.addView(summary)
+        val form = LinearLayout(this).apply {
+            id = R.id.v54_stock_details_editor
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+        }
         val fields = StockMetadataFields(form, item.household)
-        lateinit var dialog: Dialog
-        val save = ui.actionButton(getString(R.string.sage_save_changes), PantryActionStyle.PRIMARY,
+        val feedback = bodyText(getString(R.string.inventory_change_failed)).apply {
+            setTextColor(ui.color(R.color.pantry_error))
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+            visibility = View.GONE
+        }
+        form.addView(feedback)
+
+        val chevron = ui.icon(R.drawable.ic_sage_right)
+        lateinit var toggle: View
+        lateinit var save: View
+        fun setExpanded(expanded: Boolean) {
+            if (!expanded) {
+                ViewCompat.getWindowInsetsController(toggle)?.hide(WindowInsetsCompat.Type.ime())
+                if (form.hasFocus() || save.hasFocus()) toggle.requestFocus()
+            }
+            form.visibility = if (expanded) View.VISIBLE else View.GONE
+            save.visibility = form.visibility
+            summary.visibility = if (expanded) View.GONE else View.VISIBLE
+            managementActions.visibility = summary.visibility
+            chevron.setImageResource(if (expanded) R.drawable.ic_sage_down else R.drawable.ic_sage_right)
+            ViewCompat.setStateDescription(toggle, getString(if (expanded) R.string.sage_expanded else R.string.sage_collapsed))
+        }
+        toggle = ui.actionRow(getString(R.string.inventory_edit_metadata), null, null, chevron) {
+            setExpanded(form.visibility != View.VISIBLE)
+        }.apply {
+            id = R.id.v54_stock_details_toggle
+            ViewCompat.setStateDescription(this, getString(R.string.sage_collapsed))
+        }
+        body.addView(toggle)
+        body.addView(form)
+        save = ui.actionButton(getString(R.string.sage_save_changes), PantryActionStyle.PRIMARY,
             viewId = android.R.id.button1) {
+            feedback.visibility = View.GONE
             val metadata = fields.read(item.unit) ?: return@actionButton
             if (!state.editInventoryMetadata(item.id, item.unit, metadata)) {
-                showReviewMessage(getString(R.string.inventory_change_failed))
+                feedback.visibility = View.VISIBLE
+                feedback.post { feedback.requestRectangleOnScreen(Rect(0, 0, feedback.width, feedback.height), true) }
                 return@actionButton
             }
-            dialog.dismiss()
-            refreshInventoryAfterChange()
-            onSaved()
-        }
-        dialog = showInventorySheet(getString(R.string.inventory_edit_metadata), form, save)
+            state.inventory.firstOrNull { it.id == item.id }?.let(::showSummary)
+            setExpanded(false)
+            updateInventoryBrowseResults()
+        }.apply { visibility = View.GONE }
+        return save
     }
 
     private fun showInventoryItemEditor(item: InventoryItem? = null, onSaved: (() -> Unit)? = null) {

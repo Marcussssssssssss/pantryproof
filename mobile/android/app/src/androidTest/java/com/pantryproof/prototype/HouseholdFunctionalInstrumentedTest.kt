@@ -3,6 +3,7 @@ package com.pantryproof.prototype
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.os.SystemClock
+import android.view.View
 import android.widget.EditText
 import androidx.test.core.app.ActivityScenario
 import androidx.test.espresso.Espresso.onData
@@ -296,6 +297,81 @@ class HouseholdFunctionalInstrumentedTest {
             }
         } finally {
             assertNotNull(store.update { items -> items.filterNot { it.id in ids } })
+        }
+    }
+
+    @Test fun stockDetailsExpandAndSaveInTheSameSheet() {
+        val today = LocalDate.now()
+        val expiry = today.plusDays(5)
+        val initial = InventoryMetadata(fruit, expiry, "0.500".toBigDecimal())
+        val fixture = row("inline-stock", "Stock details fixture", "2.000", initial)
+        val history = store.history()
+        assertNotNull(store.update { it + fixture })
+        try {
+            ActivityScenario.launch(MainActivity::class.java).use {
+                openSageInventoryDetails(fixture.id)
+                val title = withText(fixture.name)
+                val toggle = withId(R.id.v54_stock_details_toggle)
+                val editor = withId(R.id.v54_stock_details_editor)
+                val save = withId(android.R.id.button1)
+                lateinit var originalSheet: View
+                val sheet = onView(withId(R.id.sage_inventory_details))
+                sheet.check { view, error ->
+                    if (error != null) throw error
+                    originalSheet = requireNotNull(view)
+                }
+                onView(title).check(matches(isDisplayed()))
+                onView(editor).check(matches(not(isDisplayed())))
+                onView(withText("Minimum stock: 0.500 kg")).check(matches(isDisplayed()))
+                screenshot("v54-stock-01-default")
+                onView(withTagValue(equalTo("inventory-increase:${fixture.id}"))).perform(click())
+                onView(withText("2.001 kg")).check(matches(isDisplayed()))
+
+                onView(toggle).perform(sageScrollTo(), click())
+                onView(title).check(matches(isDisplayed()))
+                onView(editor).check(matches(isDisplayed()))
+                onView(save).check(matches(isDisplayed()))
+                screenshot("v54-stock-02-expanded")
+                onView(withId(R.id.inventory_expiry)).perform(sageScrollTo(), replaceText("31-02-2027"))
+                onView(save).perform(click())
+                assertEquals(initial, store.load()!!.single { item -> item.id == fixture.id }.household)
+                onView(toggle).perform(sageScrollTo(), click())
+                onView(editor).check(matches(not(isDisplayed())))
+                assertEquals(initial, store.load()!!.single { item -> item.id == fixture.id }.household)
+
+                onView(toggle).perform(sageScrollTo(), click())
+                onView(withId(R.id.inventory_expiry)).check(matches(withText("31-02-2027")))
+                val newExpiry = today.plusDays(8)
+                onView(withId(R.id.inventory_expiry)).perform(sageScrollTo(), replaceText(PurchaseDateInput.display(newExpiry)))
+                onView(withId(R.id.inventory_minimum)).perform(sageScrollTo(), replaceText("0.750"))
+                onView(withId(R.id.inventory_category)).perform(sageScrollTo(), click())
+                onData(equalTo("Dry Food")).inRoot(isPlatformPopup())
+                    .inAdapterView(withId(R.id.inventory_category_choices)).perform(click())
+                onView(save).perform(click())
+
+                onView(title).check(matches(isDisplayed()))
+                onView(editor).check(matches(not(isDisplayed())))
+                onView(withText("Minimum stock: 0.750 kg")).check(matches(isDisplayed()))
+                sheet.check { view, error ->
+                    if (error != null) throw error
+                    assertSame(originalSheet, view)
+                }
+                val saved = fixture.copy(
+                    quantity = "2.001".toBigDecimal(),
+                    household = InventoryMetadata(InventoryCategory.DRY_FOOD, newExpiry, "0.750".toBigDecimal()),
+                )
+                assertEquals(saved, store.load()!!.single { item -> item.id == fixture.id })
+                screenshot("v54-stock-03-after-save")
+
+                onView(toggle).perform(sageScrollTo(), click())
+                onView(withId(R.id.inventory_minimum)).perform(sageScrollTo(), replaceText("1.000"))
+                onView(withContentDescription(R.string.sage_close)).perform(click())
+                onView(withText("Dry Food")).perform(sageScrollTo()).check(matches(isDisplayed()))
+                assertEquals(saved, store.load()!!.single { item -> item.id == fixture.id })
+                assertEquals(history, store.history())
+            }
+        } finally {
+            assertNotNull(store.update { items -> items.filterNot { it.id == fixture.id } })
         }
     }
 

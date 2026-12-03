@@ -98,7 +98,10 @@ internal data class ReceiptConfirmation(
                 JSONObject().put("id", it.id).put("description", it.name)
                     .put("quantity", it.quantity.toPlainString()).put("unit", it.unit.code)
                     .apply {
-                        if (history?.source == PurchaseSource.MANUAL) put("category", it.household.category.code)
+                        // Keep older scanned receipt fingerprints valid when stock uses the default category.
+                        if (history?.source == PurchaseSource.MANUAL || it.household.category != InventoryCategory.UNCATEGORIZED) {
+                            put("category", it.household.category.code)
+                        }
                     }
             }))
             .put("decisions", JSONArray(decisions.map { (row, included) -> JSONArray(listOf(row, included)) }))

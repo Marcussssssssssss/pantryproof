@@ -9,7 +9,9 @@ import com.pantryproof.prototype.contract.v1.PresentationConsumerMode
 import com.pantryproof.prototype.contract.v1.PresentationSourceType
 import com.pantryproof.prototype.contract.v1.ReceiptFieldRole
 import com.pantryproof.prototype.data.ApprovedField
+import com.pantryproof.prototype.data.InventoryCategory
 import com.pantryproof.prototype.data.InventoryItem
+import com.pantryproof.prototype.data.InventoryMetadata
 import com.pantryproof.prototype.data.InventoryUnit
 import com.pantryproof.prototype.data.LiveReceiptEvidence
 import com.pantryproof.prototype.data.ManualInventoryStore
@@ -146,6 +148,7 @@ internal class LiveReceiptReviewDraft private constructor(
         val allFields = listOf(description, quantity, unitPrice, lineTotal)
         var selected = fields.isEmpty() && !addedByUser
         var inventoryUnit = InventoryUnit.UNKNOWN
+        var inventoryCategory = InventoryCategory.UNCATEGORIZED
     }
 
     enum class Problem { INACTIVE, PURCHASE_DATE, NO_ITEMS, DESCRIPTION, QUANTITY }
@@ -251,7 +254,7 @@ internal class LiveReceiptReviewDraft private constructor(
                 return ConfirmationCheck.Blocked("Choose a compatible inventory unit for item $number, edit the quantity, or exclude it.")
             }
             InventoryItem("${ManualInventoryStore.LIVE_ROW_PREFIX}$confirmationIdentity-${item.rowId}",
-                name, amount, ManualInventoryStore.LIVE_ROW_STATE, unit)
+                name, amount, ManualInventoryStore.LIVE_ROW_STATE, unit, InventoryMetadata(category = item.inventoryCategory))
         }
         val store = storeName.eligible(today)
         val date = purchaseDate.eligible(today)?.let(LocalDate::parse)

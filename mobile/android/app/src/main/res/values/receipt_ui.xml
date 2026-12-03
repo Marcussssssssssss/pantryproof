@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <item name="add_receipt_privacy" type="id" />
+    <string name="live_review_suggested_value">Suggested value</string>
+    <string name="live_review_accept_missing_unit_price">Accept missing unit price</string>
+</resources>

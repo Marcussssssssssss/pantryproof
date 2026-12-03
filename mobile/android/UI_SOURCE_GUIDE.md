@@ -5,7 +5,7 @@ Open **D:\PantryProof\mobile\android** in Android Studio. Shared visual Kotlin f
 | Screen or UI surface | Source file | Rendering function |
 |---|---|---|
 | Inventory launch, sticky branding and floating scan action | MainActivity.kt, PantryUiComponents.kt | renderInventory(), setScreen(), floatingScanAction() |
-| Receipt source sheet and image-input recovery | MainActivity.kt, PantryUiComponents.kt | showReceiptSources(), showInventorySheet(), imageInputNoticePanel(), bottomSheet() |
+| Receipt source sheet, privacy popup and image-input recovery | MainActivity.kt, PantryUiComponents.kt | showReceiptSources(), showReceiptPrivacy(), showInventorySheet(), imageInputNoticePanel(), bottomSheet() |
 | Synthetic receipt preview | MainActivity.kt | renderPreview(), syntheticReceiptPreview() |
 | Camera or imported-image preview | MainActivity.kt | renderPreview(), selectedImagePreview() |
 | Zoom and full-screen crop editor | MainActivity.kt, SageCropEditor.kt, ReceiptImageViews.kt | selectedImagePreview(), showCropEditor(), showSageCropEditor(), ZoomReceiptView.onDraw(), ReceiptCropView.onDraw() |
@@ -17,12 +17,12 @@ Open **D:\PantryProof\mobile\android** in Android Studio. Shared visual Kotlin f
 | Synthetic review discard and revert dialogs | MainActivity.kt | confirmDiscardEdits(), confirmRevertDemo() |
 | Manual receipt entry, date input and image dialog | MainActivity.kt, PurchaseDateInput.kt, SageExpandableSections.kt | renderManualReceipt(), configureManualDatePicker(), PurchaseDateInput.install(), selectedImagePreview(), confirmDiscardManualDraft() |
 | Full-screen manual receipt pre-commit review | MainActivity.kt | renderManualReceiptReview(), manualReceiptPresentation(), receiptSummary(), receiptItemCard() |
-| Seven-field receipt review, candidate actions and exact source crops | MainActivity.kt, LiveReceiptReviewDraft.kt | renderLiveReceiptReview(), showFieldEvidence(), addFieldSource(), showBulkOffer() |
+| Seven-field receipt review, item category selection and exact source crops | MainActivity.kt, LiveReceiptReviewDraft.kt | renderLiveReceiptReview(), showAddPurchasedItem(), showFieldEvidence(), addFieldSourceRegion(), showBulkOffer() |
 | Confirmation modes and incomplete-purchase acknowledgement | MainActivity.kt, LiveReceiptReviewDraft.kt | chooseReceiptConfirmation(), showFinalConfirmation(), confirmation() |
 | Receipt history, read-only details and deletion | MainActivity.kt, data/ReceiptHistory.kt | renderReceiptHistory(), renderReceiptHistoryDetail(), confirmReceiptDeletion(), receiptHistoryMonths() |
 | Submitted frame and original-image retention | MainActivity.kt, image/PreparedReceiptImage.kt | renderPreview(), renderSelectedImageProcessing(), uploadBytes(), originalBytes() |
 | Household inventory, search, sort, filters, source badges and quantities | MainActivity.kt | renderInventory(), inventorySearchRow(), PantryUiComponents.showChoicePopup(), updateInventoryBrowseResults(), renderInventoryRows(), inventoryItemRow(), adjustInventoryQuantity() |
-| Inventory add/edit, deletion and refresh | MainActivity.kt | showInventoryItemDetails(), showInventoryItemEditor(), confirmInventoryDeletion(), refreshInventoryAfterChange(), restoreInventoryRowFocus() |
+| Inventory add/edit, inline stock details, deletion and refresh | MainActivity.kt | showInventoryItemDetails(), addStockMetadataEditor(), showInventoryItemEditor(), confirmInventoryDeletion(), refreshInventoryAfterChange(), restoreInventoryRowFocus() |
 | Inventory success notification | MainActivity.kt, PantryUiComponents.kt | renderPendingInventorySuccess(), dismissInventorySuccess(), inventorySuccess() |
 | T09 LIVE Debug Configuration | app/src/t09Live/java/com/pantryproof/prototype/T09DebugConfigurationActivity.kt | onCreate(), applyConfiguration() |
 

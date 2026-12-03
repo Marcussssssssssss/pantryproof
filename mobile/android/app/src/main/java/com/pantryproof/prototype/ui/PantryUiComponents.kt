@@ -671,7 +671,14 @@ class PantryUiComponents(private val context: Context) {
         })
     }
 
-    fun bottomSheet(title: String, content: View, footer: View? = null, onDismiss: (() -> Unit)? = null): Dialog {
+    fun bottomSheet(
+        title: String,
+        content: View,
+        footer: View? = null,
+        headerAction: View? = null,
+        pinnedContent: View? = null,
+        onDismiss: (() -> Unit)? = null,
+    ): Dialog {
         val dialog = Dialog(context)
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
         val anchor = (context as? android.app.Activity)?.currentFocus
@@ -694,8 +701,10 @@ class PantryUiComponents(private val context: Context) {
                     text = title
                     ViewCompat.setAccessibilityHeading(this, true)
                 }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                headerAction?.let { addView(it) }
                 addView(iconButton(R.drawable.ic_sage_close, context.getString(R.string.sage_close)) { dialog.dismiss() })
             })
+            pinnedContent?.let { addView(it) }
             addView(ScrollView(context).apply {
                 isFillViewport = false
                 addView(content)

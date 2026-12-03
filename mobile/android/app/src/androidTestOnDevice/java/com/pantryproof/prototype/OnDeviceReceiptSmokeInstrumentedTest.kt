@@ -26,6 +26,7 @@ import androidx.test.espresso.assertion.ViewAssertions.matches
 import androidx.test.espresso.intent.Intents
 import androidx.test.espresso.intent.matcher.IntentMatchers.hasAction
 import androidx.test.espresso.matcher.RootMatchers.isDialog
+import androidx.test.espresso.matcher.RootMatchers.isPlatformPopup
 import androidx.test.espresso.matcher.ViewMatchers.hasDescendant
 import androidx.test.espresso.matcher.ViewMatchers.isAssignableFrom
 import androidx.test.espresso.matcher.ViewMatchers.isDisplayed
@@ -37,6 +38,7 @@ import androidx.test.espresso.matcher.ViewMatchers.withText
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.pantryproof.prototype.contract.review.ReviewReadiness
+import com.pantryproof.prototype.data.InventoryCategory
 import com.pantryproof.prototype.data.InventoryUnit
 import com.pantryproof.prototype.data.ManualInventoryStore
 import com.pantryproof.prototype.data.PurchaseRecord
@@ -63,9 +65,16 @@ import org.junit.runner.RunWith
 class OnDeviceReceiptSmokeInstrumentedTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val context = instrumentation.targetContext
-    private data class FixtureRow(val description: String, val qty: String, val price: String, val total: String, val inventory: Boolean)
+    private data class FixtureRow(
+        val description: String,
+        val qty: String,
+        val price: String,
+        val total: String,
+        val inventory: Boolean,
+        val category: InventoryCategory = InventoryCategory.UNCATEGORIZED,
+    )
     private val rows = listOf(
-        FixtureRow("LIME WATER 1000ML", "1", "3.50", "3.50", true),
+        FixtureRow("LIME WATER 1000ML", "1", "3.50", "3.50", true, InventoryCategory.DRY_FOOD),
         FixtureRow("WHITE BREAD", "2", "2.50", "5.00", true),
         FixtureRow("DISH SOAP", "1", "4.50", "4.50", false),
     )
@@ -132,8 +141,22 @@ class OnDeviceReceiptSmokeInstrumentedTest {
 
                     val saved = verifyDurablePurchase(plan.identity, afterRestart = false)
                     assertEquals(plan.history, saved.copy(evidenceFile = null, originalFile = null))
-                    assertEquals(sourceSha, sha256(requireNotNull(ManualInventoryStore(context).originalFile(plan.identity)).readBytes()))
-                    assertEquals(plan.evidenceDigest, sha256(File(context.filesDir, requireNotNull(saved.evidenceFile)).readBytes()))
+                    val store = ManualInventoryStore(context)
+                    val original = requireNotNull(store.originalFile(plan.identity)).readBytes()
+                    val evidence = File(context.filesDir, requireNotNull(saved.evidenceFile)).readBytes()
+                    val stock = store.load()
+                    val history = store.history()
+                    assertEquals(sourceSha, sha256(original))
+                    assertEquals(plan.evidenceDigest, sha256(evidence))
+                    assertEquals(ManualInventoryStore.Commit.REPLAYED, store.commit(plan, evidence, original))
+                    val recategorized = plan.copy(stock = plan.stock.map { item ->
+                        if (item.household.category == InventoryCategory.DRY_FOOD) {
+                            item.copy(household = item.household.copy(category = InventoryCategory.DAIRY_EGGS))
+                        } else item
+                    })
+                    assertEquals(ManualInventoryStore.Commit.CONFLICT, store.commit(recategorized, evidence, original))
+                    assertEquals(stock, store.load())
+                    assertEquals(history, store.history())
                 }
             } finally {
                 Intents.release()
@@ -188,10 +211,19 @@ class OnDeviceReceiptSmokeInstrumentedTest {
                 }
                 item.selected = row.inventory
                 item.inventoryUnit = if (row.inventory) InventoryUnit.EACH else InventoryUnit.UNKNOWN
+                item.inventoryCategory = row.category
             }
             assertTrue("None of the saved rows matched extracted purchased items", extracted > 0)
             unmatched.forEach { assertTrue(draft.remove(it)) }
             draft.keepOriginal = true
+            val includedItem = draft.items.first { it.selected }
+            val approvedQuantity = requireNotNull(includedItem.quantity.displayed)
+            includedItem.quantity.leaveUnresolved()
+            assertTrue(draft.confirmation(ReceiptConfirmationMode.INVENTORY_AND_RECEIPT, today, acknowledged = false)
+                is LiveReceiptReviewDraft.ConfirmationCheck.Blocked)
+            assertTrue(draft.confirmation(ReceiptConfirmationMode.INVENTORY_ONLY, today, acknowledged = true)
+                is LiveReceiptReviewDraft.ConfirmationCheck.Blocked)
+            assertTrue(includedItem.quantity.edit(approvedQuantity, today))
             val checked = draft.confirmation(ReceiptConfirmationMode.INVENTORY_AND_RECEIPT, today, acknowledged = false)
             check(checked is LiveReceiptReviewDraft.ConfirmationCheck.Ready) { "Generated review cannot be confirmed: $checked" }
             plan = checked.confirmation
@@ -213,6 +245,7 @@ class OnDeviceReceiptSmokeInstrumentedTest {
             val expected = rows.single { it.description == saved.name }
             assertEquals(0, expected.qty.toBigDecimal().compareTo(saved.quantity))
             assertEquals(InventoryUnit.EACH, saved.unit)
+            assertEquals(expected.category, saved.household.category)
         }
         assertTrue(purchase.fieldAudit.any { it.source == "USER" })
         val original = requireNotNull(reopened.originalFile(identity))
@@ -232,14 +265,20 @@ class OnDeviceReceiptSmokeInstrumentedTest {
 
     private fun checkRowEditing(scenario: ActivityScenario<MainActivity>, draft: LiveReceiptReviewDraft) {
         val initialCount = draft.items.size
-        onView(withText("Add purchased item")).perform(sageScrollTo(), click())
+        onView(withId(R.id.live_review_add_purchased_item)).perform(sageScrollTo(), click())
         fillDialogField(R.string.field_description, "SMOKE ADDED ROW")
         fillDialogField(R.string.field_quantity, "1")
         fillDialogField(R.string.field_line_total, "1.00")
+        onView(withText(R.string.live_review_include_inventory)).inRoot(isDialog()).perform(sageScrollTo(), click())
+        onView(withId(R.id.inventory_category)).inRoot(isDialog()).perform(sageScrollTo(), click())
+        onView(withText(R.string.category_dairy_eggs)).inRoot(isPlatformPopup()).perform(click())
         onView(withText("Add item")).inRoot(isDialog()).perform(click())
         scenario.onActivity {
             assertEquals(initialCount + 1, draft.items.size)
-            assertEquals("SMOKE ADDED ROW", draft.items.last().description.displayed)
+            val added = draft.items.last()
+            assertEquals("SMOKE ADDED ROW", added.description.displayed)
+            assertTrue(added.selected)
+            assertEquals(InventoryCategory.DAIRY_EGGS, added.inventoryCategory)
         }
         onView(allOf(withText("Remove from receipt"),
             withParent(hasDescendant(withContentDescription("Include item ${initialCount + 1} in inventory")))))
