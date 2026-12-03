@@ -5,11 +5,6 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
-val demoReceiptHost = providers.gradleProperty("pantryproofDemoReceiptHost").orElse("").get()
-require(demoReceiptHost.isEmpty() || (demoReceiptHost.length <= 253 &&
-    Regex("""(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?""")
-        .matches(demoReceiptHost))) { "Use a fixed lowercase DNS hostname for the PantryProof demo backend." }
-
 android {
     namespace = "com.pantryproof.prototype"
     compileSdk = 36
@@ -20,7 +15,6 @@ android {
         targetSdk = 36
         versionCode = 1
         versionName = "0.1.0"
-        buildConfigField("String", "DEMO_RECEIPT_HOST", "\"\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         testInstrumentationRunnerArguments["clearPackageData"] = "true"
@@ -58,7 +52,6 @@ android {
             initWith(getByName("release"))
             applicationIdSuffix = ".fypdemo"
             signingConfig = signingConfigs.getByName("debug")
-            buildConfigField("String", "DEMO_RECEIPT_HOST", "\"$demoReceiptHost\"")
         }
     }
 

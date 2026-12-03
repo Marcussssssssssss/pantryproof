@@ -291,14 +291,6 @@
     <string name="selected_processing_prepare_again">Prepare selected image again</string>
     <string name="t09_processing_action">Preview submitted frame</string>
     <string name="demo_process_receipt">Process receipt</string>
-    <string name="demo_process_ready">Check the image, then tap Process receipt to send it to the receipt server.</string>
-    <string name="demo_receipt_access_title">Connect to receipt processing</string>
-    <string name="demo_receipt_access_body">Enter the access code from the receipt server. This app keeps it for the current session.</string>
-    <string name="demo_receipt_access_code">Session access code</string>
-    <string name="demo_receipt_access_continue">Continue</string>
-    <string name="demo_receipt_access_invalid">Enter the 64-character access code from the receipt server.</string>
-    <string name="demo_receipt_access_expired">Go back and enter a fresh receipt processing access code.</string>
-    <string name="demo_receipt_failed">The server could not read this receipt. Try a clearer photo or enter the receipt manually.</string>
     <string name="t09_processing_title">Receipt processing</string>
     <string name="t09_processing_notice">Process sends only the prepared image to the configured local backend.</string>
     <string name="t09_processing_start">Process</string>

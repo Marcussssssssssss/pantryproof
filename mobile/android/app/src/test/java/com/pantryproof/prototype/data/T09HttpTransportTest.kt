@@ -98,22 +98,6 @@ class T09HttpTransportTest {
         }
     }
 
-    @Test fun sendsNothingWhenTheConfiguredSecureConnectionFails() {
-        val socket = FakeSocket(ByteArrayInputStream(byteArrayOf()))
-        val session = object : ReceiptBackendSession {
-            override val authority = "receipts.example.invalid"
-            override fun credential() = testToken
-            override fun connect(socket: Socket, remainingConnectMillis: () -> Int): Socket {
-                throw javax.net.ssl.SSLHandshakeException("Untrusted certificate")
-            }
-        }
-        T09HttpTransport(session, { 0 }, ::png, openSocket = { socket }).use { transport ->
-            assertEquals(ReceiptProcessingDelivery.ExecutionFailure, submit(transport))
-            assertEquals(0, socket.upload.size())
-            assertTrue(socket.isClosed)
-        }
-    }
-
     @Test fun liveLifecycleInstallsOnlyNegotiatedBoundReviewAndCanRetryBusyExplicitly() {
         val fixture = loadReviewFixture("fixtures/13-exact-weighted-quantity.json")
         val ids = fixture.context.presentation

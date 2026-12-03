@@ -3,6 +3,8 @@ package com.pantryproof.prototype.data
 import com.pantryproof.prototype.contract.review.ReceiptReviewV1Decoder
 import com.pantryproof.prototype.contract.v1.PresentationConsumerMode
 import java.io.BufferedInputStream
+import java.net.InetAddress
+import java.net.InetSocketAddress
 import java.net.Proxy
 import java.net.Socket
 import java.net.SocketTimeoutException
@@ -14,9 +16,9 @@ import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 
-/** One direct receipt connection per explicit Start. No redirects or replay. */
+/** One direct development HTTP connection per explicit Start. No redirects or replay. */
 internal class T09HttpTransport(
-    private val session: ReceiptBackendSession,
+    private val session: T09ProcessingConfig.Session,
     private val nowMillis: () -> Long,
     private val preparePng: () -> ByteArray,
     private val onPhase: (ReceiptProcessingRequest, Phase) -> Unit = { _, _ -> },
@@ -120,7 +122,7 @@ internal class T09HttpTransport(
             val token = checkNotNull(session.credential())
             val headers = buildString {
                 append("POST /v1/receipts/process HTTP/1.1\r\n")
-                append("Host: ${session.authority}\r\n")
+                append("Host: ${session.host}:${session.port}\r\n")
                 append("Content-Type: image/png\r\nContent-Length: ${png.size}\r\n")
                 append("Connection: close\r\n")
                 append("X-Request-Id: ${attempt.request.context.expectedRequestId}\r\n")
@@ -136,23 +138,18 @@ internal class T09HttpTransport(
                         attempt.socket = socket
                     }
                     requireCurrent(attempt)
-                    val connectDeadline = minOf(attempt.deadline, nowMillis() + CONNECT_MS)
-                    val connection = session.connect(socket) { remaining(connectDeadline) }
-                    try {
-                        remaining(connectDeadline)
+                    val address = InetAddress.getByAddress(byteArrayOf(10, 0, 2, 2))
+                    socket.connect(InetSocketAddress(address, session.port), remaining(attempt.deadline, CONNECT_MS))
+                    requireCurrent(attempt)
+                    socket.getOutputStream().apply {
+                        write(headers)
                         requireCurrent(attempt)
-                        connection.getOutputStream().apply {
-                            write(headers)
-                            requireCurrent(attempt)
-                            write(png)
-                            flush()
-                        }
-                        requireCurrent(attempt)
-                        onPhase(attempt.request, Phase.WAITING_FOR_RESULT)
-                        return ResponseReader(connection, attempt.deadline).read(dimensions)
-                    } finally {
-                        if (connection !== socket) connection.close()
+                        write(png)
+                        flush()
                     }
+                    requireCurrent(attempt)
+                    onPhase(attempt.request, Phase.WAITING_FOR_RESULT)
+                    return ResponseReader(socket, attempt.deadline).read(dimensions)
                 }
             } finally {
                 headers.fill(0)

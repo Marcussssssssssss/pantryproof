@@ -19,26 +19,28 @@ import androidx.test.espresso.assertion.ViewAssertions.matches
 import androidx.test.espresso.intent.Intents
 import androidx.test.espresso.intent.matcher.IntentMatchers.hasAction
 import androidx.test.espresso.matcher.ViewMatchers.isDisplayed
+import androidx.test.espresso.matcher.ViewMatchers.isEnabled
 import androidx.test.espresso.matcher.ViewMatchers.withId
 import androidx.test.espresso.matcher.ViewMatchers.withText
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
+import org.hamcrest.Matchers.allOf
+import org.hamcrest.Matchers.not
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class FypDemoInstrumentedTest {
-    @Test fun configuredPreviewUsesReceiptProcessingAndKeepsManualEntry() {
+    @Test fun offlinePreviewShowsProcessReceiptAndKeepsManualEntry() {
         val app = InstrumentationRegistry.getInstrumentation().targetContext
         assertEquals("com.pantryproof.prototype.fypdemo", app.packageName)
         assertEquals(0, app.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE)
         val permissions = app.packageManager.getPackageInfo(app.packageName, PackageManager.GET_PERMISSIONS)
             .requestedPermissions.orEmpty().toSet()
-        assertTrue(Manifest.permission.INTERNET in permissions)
+        assertFalse(Manifest.permission.INTERNET in permissions)
         assertFalse(NetworkSecurityPolicy.getInstance().isCleartextTrafficPermitted)
-        assertTrue(BuildConfig.DEMO_RECEIPT_HOST.endsWith(".invalid"))
 
         val image = File.createTempFile("demo-receipt-", ".png", app.cacheDir)
         val bitmap = Bitmap.createBitmap(120, 180, Bitmap.Config.ARGB_8888)
@@ -53,17 +55,17 @@ class FypDemoInstrumentedTest {
             Intents.intending(hasAction(picker))
                 .respondWith(ActivityResult(Activity.RESULT_OK, Intent().setData(Uri.fromFile(image))))
             ActivityScenario.launch(MainActivity::class.java).use {
-                onView(withId(R.id.inventory_summary)).check(matches(withText("0 items")))
                 onView(withId(R.id.sage_development_tools)).check(doesNotExist())
                 onView(withId(R.id.home_add_receipt)).perform(click())
                 onView(withId(R.id.add_use_demo)).check(doesNotExist())
                 onView(withId(R.id.add_import_image)).perform(sageScrollTo(), click())
                 onView(withId(R.id.preview_selected_image)).check(matches(isDisplayed()))
                 onView(withText(R.string.selected_processing_action)).check(doesNotExist())
-                onView(withId(R.id.preview_process_selected)).check(matches(withText(R.string.demo_process_receipt)))
-                    .perform(click())
-                onView(withText(R.string.demo_receipt_access_title)).check(matches(isDisplayed()))
-                onView(withId(android.R.id.button2)).perform(click())
+                onView(withId(R.id.preview_process_selected)).check(matches(allOf(
+                    withText(R.string.demo_process_receipt), not(isEnabled()),
+                )))
+                onView(withText(R.string.receipt_processing_unavailable)).perform(sageScrollTo())
+                    .check(matches(isDisplayed()))
                 onView(withId(R.id.preview_continue)).perform(sageScrollTo(), click())
                 onView(withId(R.id.manual_review_action)).check(matches(isDisplayed()))
             }

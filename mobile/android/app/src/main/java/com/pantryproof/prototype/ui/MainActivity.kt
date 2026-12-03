@@ -56,7 +56,6 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
 import com.pantryproof.prototype.data.BoundSyntheticReceiptProcessingTransport
-import com.pantryproof.prototype.data.DemoReceiptBackend
 import com.pantryproof.prototype.image.SelectedImageSnapshotEncoder
 import com.pantryproof.prototype.ui.SelectedImageProcessingController
 import com.pantryproof.prototype.data.MockReceiptPresentationSource
@@ -84,7 +83,6 @@ import com.pantryproof.prototype.data.ReceiptItem
 import com.pantryproof.prototype.data.ReceiptPresentationUiResult
 import com.pantryproof.prototype.data.ReceiptProcessingLifecycle
 import com.pantryproof.prototype.data.ReceiptProcessingRequest
-import com.pantryproof.prototype.data.ReceiptBackendSession
 import com.pantryproof.prototype.data.SyntheticReceiptProcessingTransport
 import com.pantryproof.prototype.data.T09HttpTransport
 import com.pantryproof.prototype.data.T09ProcessingConfig
@@ -183,8 +181,6 @@ class MainActivity : ComponentActivity() {
     private val developmentAvailable: Boolean
         get() = applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
     private val receiptDemo: Boolean get() = BuildConfig.BUILD_TYPE == "fypDemo"
-    private val liveStartLabel: Int get() =
-        if (receiptDemo) R.string.demo_process_receipt else R.string.t09_processing_start
     private var selectedImageUri: Uri? = null
     private var selectedImageCrop: ReceiptCrop? = null
     private var cropEditorDialog: Dialog? = null
@@ -249,7 +245,7 @@ class MainActivity : ComponentActivity() {
     private var pendingReceiptAcknowledgements = emptySet<String>()
     private val reviewPreferences by lazy { getSharedPreferences("receipt-review-preferences", MODE_PRIVATE) }
     private var keepOriginal = false
-    private var liveSession: ReceiptBackendSession? = null
+    private var liveSession: T09ProcessingConfig.Session? = null
     private var livePhase = T09HttpTransport.Phase.PREPARING
     private var liveCancelled = false
     private var liveReviewDraft: LiveReceiptReviewDraft? = null
@@ -963,10 +959,9 @@ class MainActivity : ComponentActivity() {
         val input = controller.inputState
         val finished = current as? ReceiptProcessingLifecycle.State.Finished
         val result = (finished?.outcome as? ReceiptProcessingLifecycle.Outcome.Presentation)?.result
-        if (live && (finished?.outcome as? ReceiptProcessingLifecycle.Outcome.HttpRefusal)?.status in setOf(401, 503)) {
-            if (receiptDemo) DemoReceiptBackend.clear(liveSession as? DemoReceiptBackend.Session)
-            else if (T09ProcessingConfig.current() === liveSession) T09ProcessingConfig.clear()
-        }
+        if (live && (finished?.outcome as? ReceiptProcessingLifecycle.Outcome.HttpRefusal)?.status in setOf(401, 503) &&
+            T09ProcessingConfig.current() === liveSession
+        ) T09ProcessingConfig.clear()
         setScreen(getString(if (live) R.string.t09_processing_title else R.string.selected_processing_title), true) {
             if (live || current !is ReceiptProcessingLifecycle.State.Pending && result !is ReceiptPresentationUiResult.Available) {
                 add(bodyText(getString(if (live) R.string.t09_processing_notice else R.string.v4_test_boundary)))
@@ -1051,7 +1046,7 @@ class MainActivity : ComponentActivity() {
                     (result as? ReceiptPresentationUiResult.ProcessingFailed)?.retryable != false
                 val canStart = controller.canStart || canRetry
                 val start = ui.actionButton(
-                    getString(if (live) liveStartLabel else R.string.selected_processing_start),
+                    getString(if (live) R.string.t09_processing_start else R.string.selected_processing_start),
                     PantryActionStyle.PRIMARY,
                     enabled = canStart, viewId = R.id.selected_processing_start,
                 ) {
@@ -1517,7 +1512,6 @@ class MainActivity : ComponentActivity() {
         val body = when {
             current is ReceiptProcessingLifecycle.State.Pending -> R.string.t09_processing_can_cancel
             liveCancelled -> R.string.t09_processing_cancelled_body
-            receiptDemo -> R.string.demo_process_ready
             else -> R.string.t09_processing_ready_body
         }
         return ui.statePanel(getString(title), getString(body), PantryBannerTone.INFO)
@@ -1526,8 +1520,7 @@ class MainActivity : ComponentActivity() {
     private fun httpRefusalPanel(status: Int): View {
         val message = when (status) {
             400 -> "The backend refused this request. Go back, reopen the submitted frame and try again."
-            401 -> if (receiptDemo) getString(R.string.demo_receipt_access_expired)
-                else "The session credential was refused. Open Development Tools and enter the current approved credential."
+            401 -> "The session credential was refused. Open Development Tools and enter the current approved credential."
             406 -> "This backend does not offer receipt-review v1. Ask the operator to verify the approved backend build."
             413 -> "The image is too large. Go back and crop it more tightly."
             415 -> "The backend refused the image format. Try importing or capturing a fresh image."
@@ -1538,10 +1531,7 @@ class MainActivity : ComponentActivity() {
             504 -> "The backend reached its time limit. Wait for cleanup before making a new explicit attempt."
             else -> "Go back and check the approved local backend."
         }
-        return ui.statePanel(
-            if (receiptDemo) getString(R.string.t09_processing_title) else "Receipt processing · HTTP $status",
-            message, PantryBannerTone.INFO,
-        )
+        return ui.statePanel("Receipt processing · HTTP $status", message, PantryBannerTone.INFO)
     }
 
     private fun showReceiptSources() {
@@ -1851,16 +1841,8 @@ class MainActivity : ComponentActivity() {
                 }
                 add(originalRetentionChoice())
                 val manual = ui.actionButton(getString(R.string.manual_start_action),
-                    if (developmentAvailable || receiptDemo && BuildConfig.DEMO_RECEIPT_HOST.isNotEmpty())
-                        PantryActionStyle.TERTIARY else PantryActionStyle.PRIMARY,
+                    if (developmentAvailable) PantryActionStyle.TERTIARY else PantryActionStyle.PRIMARY,
                     viewId = R.id.preview_continue) { startManualReceipt() }
-                if (receiptDemo && BuildConfig.DEMO_RECEIPT_HOST.isNotEmpty()) {
-                    sticky(ui.actionButton(getString(R.string.demo_process_receipt), PantryActionStyle.PRIMARY,
-                        viewId = R.id.preview_process_selected, action = ::openDemoReceiptProcessing))
-                    add(space(8))
-                    add(manual)
-                    return@setScreen
-                }
                 if (!developmentAvailable) {
                     add(space(8))
                     add(ui.statePanel(getString(R.string.receipt_processing_unavailable),
@@ -1879,57 +1861,18 @@ class MainActivity : ComponentActivity() {
                     add(space(8))
                     add(test)
                     sticky(ui.actionButton(getString(R.string.t09_processing_action), PantryActionStyle.PRIMARY) {
-                        T09ProcessingConfig.current()?.let(::openLiveReceiptProcessing)
+                        T09ProcessingConfig.current()?.let { session ->
+                            liveSession = session
+                            livePhase = T09HttpTransport.Phase.PREPARING
+                            liveCancelled = false
+                            navigate(Screen.T09_PROCESSING)
+                        }
                     })
                 } else {
                     sticky(test)
                 }
                 add(space(8))
                 add(manual)
-            }
-        }
-    }
-
-    private fun openLiveReceiptProcessing(session: ReceiptBackendSession) {
-        liveSession = session
-        livePhase = T09HttpTransport.Phase.PREPARING
-        liveCancelled = false
-        navigate(Screen.T09_PROCESSING)
-    }
-
-    private fun openDemoReceiptProcessing() {
-        DemoReceiptBackend.current()?.let {
-            openLiveReceiptProcessing(it)
-            return
-        }
-        val accessCode = EditText(this).apply {
-            hint = getString(R.string.demo_receipt_access_code)
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-            filters = arrayOf(InputFilter.LengthFilter(64))
-            imeOptions = EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
-            importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
-            isSaveEnabled = false
-        }
-        val dialog = AlertDialog.Builder(this)
-            .setTitle(R.string.demo_receipt_access_title)
-            .setMessage(R.string.demo_receipt_access_body)
-            .setView(FrameLayout(this).apply {
-                setPadding(dp(24), 0, dp(24), 0)
-                addView(accessCode)
-            })
-            .setNegativeButton(android.R.string.cancel, null)
-            .setPositiveButton(R.string.demo_receipt_access_continue, null)
-            .create()
-        dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        dialog.setOnDismissListener { accessCode.text.clear() }
-        dialog.show()
-        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-            val session = DemoReceiptBackend.configure(BuildConfig.DEMO_RECEIPT_HOST, accessCode.text.toString())
-            if (session == null) {
-                accessCode.error = getString(R.string.demo_receipt_access_invalid)
-            } else {
-                dialog.dismiss()
-                openLiveReceiptProcessing(session)
             }
         }
     }
@@ -2372,8 +2315,7 @@ class MainActivity : ComponentActivity() {
             )
             is ReceiptPresentationUiResult.ProcessingFailed -> ui.statePanel(
                 getString(R.string.presentation_failed_title),
-                if (receiptDemo) getString(R.string.demo_receipt_failed)
-                else getString(if (live) R.string.sage_live_failed else R.string.presentation_failed_body, result.failureCode),
+                getString(if (live) R.string.sage_live_failed else R.string.presentation_failed_body, result.failureCode),
                 PantryBannerTone.ERROR,
             )
             is ReceiptPresentationUiResult.InsufficientEvidence -> ui.statePanel(
