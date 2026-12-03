@@ -16,7 +16,8 @@ concurrency:
 jobs:
   backend:
     name: Backend synthetic regression
-    runs-on: ubuntu-24.04
+    # The companion backend imports Windows-specific OCR runtime bindings.
+    runs-on: windows-2025
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -52,8 +53,8 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - name: Install Android SDK 36
-        run: sdkmanager 'platforms;android-36' 'build-tools;35.0.0'
+      - name: Check runner Android SDK
+        run: test -f "$ANDROID_HOME/platforms/android-36/android.jar"
       - name: Run JVM tests with public fixtures
         working-directory: mobile/android
         run: >-
