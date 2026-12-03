@@ -14,6 +14,7 @@ import com.pantryproof.prototype.data.InventoryUnit
 import com.pantryproof.prototype.data.LiveReceiptEvidence
 import com.pantryproof.prototype.data.ManualInventoryStore
 import com.pantryproof.prototype.data.PresentedField
+import com.pantryproof.prototype.data.PresentedFieldStatus
 import com.pantryproof.prototype.data.PresentedReceiptItem
 import com.pantryproof.prototype.data.PurchaseRecord
 import com.pantryproof.prototype.data.PurchasedRow
@@ -22,9 +23,11 @@ import com.pantryproof.prototype.data.ReceiptConfirmationMode
 import com.pantryproof.prototype.data.ReceiptPresentationUiResult
 import com.pantryproof.prototype.data.ReceiptProcessingLifecycle
 import com.pantryproof.prototype.data.ReceiptProcessingRequest
+import com.pantryproof.prototype.data.ReceiptRowAudit
 import com.pantryproof.prototype.data.confirmationDigest
 import com.pantryproof.prototype.data.sha256
 import java.time.LocalDate
+import java.util.UUID
 
 /** In-memory corrections overlay the original validated evidence for this submission. */
 internal class LiveReceiptReviewDraft private constructor(
@@ -37,7 +40,7 @@ internal class LiveReceiptReviewDraft private constructor(
     data class Offer(val fieldId: String, val source: CandidateSource, val id: String, val value: String?, val absence: String?)
     data class BulkOffer(val revision: List<Any?>, val offers: List<Offer>)
 
-    class Field(val original: PresentedField, val backend: ReviewField?) {
+    class Field(val original: PresentedField, val backend: ReviewField?, val role: ReceiptFieldRole) {
         val initialValue = original.value.orEmpty()
         var value = initialValue
         var reviewState = UserReviewState.UNREVIEWED
@@ -81,7 +84,6 @@ internal class LiveReceiptReviewDraft private constructor(
         }
 
         fun edit(text: String, today: LocalDate): Boolean {
-            val role = backend?.role ?: return false
             val provided = text.trim()
             val normalized = canonical(role, provided)
             if (!valid(role, normalized, today) && !(role == ReceiptFieldRole.UNIT_PRICE && provided.isEmpty())) return false
@@ -91,7 +93,7 @@ internal class LiveReceiptReviewDraft private constructor(
         }
 
         fun markPriceNotPrinted() {
-            require(backend?.role == ReceiptFieldRole.UNIT_PRICE)
+            require(role == ReceiptFieldRole.UNIT_PRICE)
             reset(UserReviewState.USER_MODIFIED)
             markedNotPrinted = true
         }
@@ -107,9 +109,8 @@ internal class LiveReceiptReviewDraft private constructor(
         }
 
         fun eligible(today: LocalDate): String? {
-            val review = backend ?: return null
-            if (reviewState == UserReviewState.UNREVIEWED && review.disposition != FieldDisposition.AUTO_ACCEPTED) return null
-            return displayed?.takeIf { valid(review.role, it, today) }
+            if (reviewState == UserReviewState.UNREVIEWED && backend?.disposition != FieldDisposition.AUTO_ACCEPTED) return null
+            return displayed?.takeIf { valid(role, it, today) }
         }
 
         fun legitimateAbsence(): String? = when (reviewState) {
@@ -136,14 +137,14 @@ internal class LiveReceiptReviewDraft private constructor(
         }
     }
 
-    class Item(original: PresentedReceiptItem, fields: Map<String, ReviewField>) {
+    class Item(original: PresentedReceiptItem, fields: Map<String, ReviewField>, val addedByUser: Boolean = false) {
         val rowId = original.rowId
-        val description = Field(original.description, fields[original.description.id])
-        val quantity = Field(original.quantity, fields[original.quantity.id])
-        val unitPrice = Field(original.unitPrice, fields[original.unitPrice.id])
-        val lineTotal = Field(original.lineTotal, fields[original.lineTotal.id])
+        val description = Field(original.description, fields[original.description.id], ReceiptFieldRole.ITEM_DESCRIPTION)
+        val quantity = Field(original.quantity, fields[original.quantity.id], ReceiptFieldRole.QUANTITY)
+        val unitPrice = Field(original.unitPrice, fields[original.unitPrice.id], ReceiptFieldRole.UNIT_PRICE)
+        val lineTotal = Field(original.lineTotal, fields[original.lineTotal.id], ReceiptFieldRole.LINE_TOTAL)
         val allFields = listOf(description, quantity, unitPrice, lineTotal)
-        var selected = fields.isEmpty()
+        var selected = fields.isEmpty() && !addedByUser
         var inventoryUnit = InventoryUnit.UNKNOWN
     }
 
@@ -156,13 +157,16 @@ internal class LiveReceiptReviewDraft private constructor(
 
     val wrapper = evidence.wrapper
     private val fields = wrapper?.review?.fields.orEmpty().associateBy(ReviewField::id)
-    val storeName = Field(available.receipt.storeName, fields[available.receipt.storeName.id])
-    val purchaseDate = Field(available.receipt.purchaseDate, fields[available.receipt.purchaseDate.id])
-    val receiptTotal = Field(available.receipt.receiptTotal, fields[available.receipt.receiptTotal.id])
+    val storeName = Field(available.receipt.storeName, fields[available.receipt.storeName.id], ReceiptFieldRole.STORE_NAME)
+    val purchaseDate = Field(available.receipt.purchaseDate, fields[available.receipt.purchaseDate.id], ReceiptFieldRole.PURCHASE_DATE)
+    val receiptTotal = Field(available.receipt.receiptTotal, fields[available.receipt.receiptTotal.id], ReceiptFieldRole.RECEIPT_TOTAL)
     val receiptFields = listOf(storeName, purchaseDate, receiptTotal)
     val currencyCode = available.receipt.currencyCode
-    val items = available.receipt.items.map { Item(it, fields) }
-    val allFields = receiptFields + items.flatMap(Item::allFields)
+    private val proposedItems = available.receipt.items.map { Item(it, fields) }.toMutableList()
+    private val removedItems = mutableSetOf<Item>()
+    val items: List<Item> get() = proposedItems.filterNot(removedItems::contains)
+    val removed: List<Item> get() = proposedItems.filter(removedItems::contains)
+    val allFields: List<Field> get() = receiptFields + items.flatMap(Item::allFields)
     var omittedPurchasedRow = false
     var keepOriginal = false
     @Volatile private var active = true
@@ -176,6 +180,30 @@ internal class LiveReceiptReviewDraft private constructor(
         data class Blocked(val explanation: String) : ConfirmationCheck
         data class Ready(val confirmation: ReceiptConfirmation, val needsIncompleteAcknowledgement: Boolean) : ConfirmationCheck
     }
+
+    sealed interface AddedItem {
+        data class Ready(val item: Item) : AddedItem
+        data class Invalid(val role: ReceiptFieldRole) : AddedItem
+        data object Inactive : AddedItem
+    }
+
+    fun addPurchasedItem(description: String, quantity: String, unitPrice: String, lineTotal: String, today: LocalDate): AddedItem {
+        if (!active) return AddedItem.Inactive
+        val id = "user-item-${UUID.randomUUID()}"
+        fun field(name: String) = PresentedField("$id-$name", PresentedFieldStatus.MISSING, null, null, null)
+        val row = PresentedReceiptItem(id, field("description"), field("quantity"), field("unit-price"), field("line-total"))
+        val item = Item(row, emptyMap(), addedByUser = true)
+        item.allFields.zip(listOf(description, quantity, unitPrice, lineTotal)).forEach { (field, value) ->
+            if (!field.edit(value, today)) return AddedItem.Invalid(field.role)
+        }
+        if (unitPrice.isBlank()) item.unitPrice.markPriceNotPrinted()
+        proposedItems.add(item)
+        return AddedItem.Ready(item)
+    }
+
+    fun remove(item: Item): Boolean = active && item in proposedItems && removedItems.add(item)
+
+    fun restore(item: Item): Boolean = active && removedItems.remove(item)
 
     fun bulkOffer(today: LocalDate): BulkOffer {
         val revision = allFields.map { it.audit(today) } + items.flatMap { listOf(it.selected, it.inventoryUnit) } +
@@ -204,12 +232,15 @@ internal class LiveReceiptReviewDraft private constructor(
 
     fun confirmation(mode: ReceiptConfirmationMode, today: LocalDate, acknowledged: Boolean): ConfirmationCheck {
         if (!active || wrapper == null) return ConfirmationCheck.Blocked("This review is no longer current.")
+        val items = items
+        if (items.isEmpty()) return ConfirmationCheck.Blocked("Add at least one purchased item to the receipt.")
         val displayedDate = purchaseDate.displayed?.let(ReceiptValidator::parsePurchaseDate)
         if (ReceiptValidator.purchaseDateProblem(displayedDate, today) == ReceiptValidator.PurchaseDateProblem.FUTURE) {
             return ConfirmationCheck.Blocked(ReceiptValidator.FUTURE_PURCHASE_DATE_ERROR)
         }
         val included = items.filter(Item::selected)
-        if (included.isEmpty()) return ConfirmationCheck.Blocked("Include at least one item in inventory.")
+        val saveHistory = mode == ReceiptConfirmationMode.INVENTORY_AND_RECEIPT
+        if (included.isEmpty() && !saveHistory) return ConfirmationCheck.Blocked("Include at least one item in inventory.")
         val rows = included.map { item ->
             val number = items.indexOf(item) + 1
             val name = item.description.eligible(today) ?: return ConfirmationCheck.Blocked("Review the description for item $number.")
@@ -236,22 +267,29 @@ internal class LiveReceiptReviewDraft private constructor(
                 price, absence, line)
         }
         val complete = !omittedPurchasedRow && store != null && date != null && total != null && historyRows.size == items.size
-        val saveHistory = mode == ReceiptConfirmationMode.INVENTORY_AND_RECEIPT
         if (saveHistory && !complete) {
             val explanation = when {
-                omittedPurchasedRow -> "A purchased item is missing. Save inventory only or scan the receipt again."
+                omittedPurchasedRow -> "Add the missing purchased item before saving the receipt."
                 store == null || date == null || total == null -> "Review the store, purchase date and receipt total before saving a receipt."
                 else -> "Review every purchased item, including excluded items. Confirm any missing unit price."
             }
             return ConfirmationCheck.Blocked(explanation)
         }
-        val audit = allFields.map { it.audit(today) }
+        val auditedItems = proposedItems.filterNot { it.addedByUser && it in removedItems }
+        val audit = (receiptFields + auditedItems.flatMap(Item::allFields)).map { it.audit(today) }
+        val rowAudit = auditedItems.map { item ->
+            when {
+                item in removedItems -> ReceiptRowAudit(item.rowId, ReceiptRowAudit.Action.REMOVED, null)
+                item.addedByUser -> ReceiptRowAudit(item.rowId, ReceiptRowAudit.Action.ADDED, item.selected)
+                else -> ReceiptRowAudit(item.rowId, ReceiptRowAudit.Action.RETAINED, item.selected)
+            }
+        }
         val history = if (saveHistory) PurchaseRecord(confirmationIdentity, requireNotNull(store),
             requireNotNull(date), requireNotNull(total), historyRows,
-            fieldAudit = audit) else null
+            fieldAudit = audit, rowAudit = rowAudit) else null
         return ConfirmationCheck.Ready(ReceiptConfirmation(confirmationIdentity, legacyIdentity, mode, rows,
             items.map { it.rowId to it.selected }, audit, history, saveHistory && keepOriginal,
-            !complete && acknowledged, evidenceDigest), !complete)
+            !complete && acknowledged, evidenceDigest, rowAudit = rowAudit), !complete)
     }
 
     fun discard() {

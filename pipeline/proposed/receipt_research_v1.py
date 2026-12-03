@@ -8,25 +8,22 @@ from typing import Callable
 from evaluation.prediction_adapters import adapt_b2_result_to_prediction_receipt
 from evaluation.prediction_schema import PredictionProvenance
 from evaluation.research_policy_v0 import (
-    CandidateEvidence, FrozenCalibration, FrozenScorer, VerificationPolicy, VerifiedField, verify_field,
+    CandidateEvidence, FrozenCalibration, FrozenScorer, VerificationPolicy, VerifiedField,
+    finalize_field, select_field_candidates,
 )
 from evaluation.research_runner_v0 import FieldDecision, SystemOutput, canonical_bytes, source_digest
-from pipeline.baseline_b3 import parse_generic_date
 from pipeline.contracts import FieldStatus, PolicyState, PreResolutionDisposition, ReceiptFieldName, ReceiptOutput
 from pipeline.layout_b2 import B2ExtractionResult
-from pipeline.proposed.contracts import CandidateAuditStatus, to_deterministic_json
+from pipeline.proposed.contracts import CandidateAuditStatus, CandidateLimitStatus, FEATURE_SLOT_ORDER, to_deterministic_json, to_json_compatible
 from pipeline.proposed.receipt_context_v1 import replace_fields
 from pipeline.proposed.receipt_correction_v1 import (
     PriceStatus, ReceiptCorrectionResult, ReceiptFieldEvidence, ReceiptMethodConfig,
-    conflicting_numeric_changes, correct_receipt_v1,
+    conflicting_numeric_changes, correct_receipt_v1, final_receipt_conflicts, rebind_item_context,
 )
-from pipeline.proposed.receipt_resources_v1 import ReceiptResources, text_key
+from pipeline.proposed.receipt_resources_v1 import ReceiptResources
 
 
 VERSION = "proposed-receipt-research-v1"
-_PRICE_ROW_FIELDS = {
-    ReceiptFieldName.ITEM_DESCRIPTION, ReceiptFieldName.QUANTITY, ReceiptFieldName.UNIT_PRICE,
-}
 
 
 class ResearchMethodState(str, Enum):
@@ -41,6 +38,10 @@ class FieldVerificationSettings:
     policy: VerificationPolicy
     replacement_margin: float
     unresolved_conflict: bool
+
+    def __post_init__(self):
+        if type(self.unresolved_conflict) is not bool or type(self.pantry_relevant) is not bool:
+            raise ValueError("Field settings require explicit scope and conflict flags.")
 
 
 @dataclass(frozen=True, slots=True)
@@ -60,7 +61,8 @@ class ProposedFieldAudit:
     selected_candidate_id: str
     verifier_result: VerifiedField | None
     reason: str
-    unresolved_conflict: bool | None = None
+    unresolved_conflict: bool
+    decision_evidence_json: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -72,8 +74,8 @@ class ProposedReceiptResearchResult:
     receipt_output: ReceiptOutput | None = None
 
 
-def policy_candidate_evidence(result: ReceiptCorrectionResult) -> dict[str, tuple[CandidateEvidence, ...]]:
-    """Project admitted vectors for fitting, calibration and selective verification."""
+def policy_candidate_evidence(result: ReceiptCorrectionResult, *, include_unscored=False) -> dict[str, tuple[CandidateEvidence, ...]]:
+    """Project admitted vectors for labelling, or all retained records for a decision audit."""
     if not result.fields:
         return {}
     ocr_sha256 = source_digest(result.baseline.receipt_output.source_evidence)
@@ -81,10 +83,10 @@ def policy_candidate_evidence(result: ReceiptCorrectionResult) -> dict[str, tupl
     by_field = {}
     for field in result.fields:
         field_id = field.original.field_id
-        admitted = []
+        records = []
         for candidate in field.candidates:
             row = inputs.get((field_id, candidate.candidate_id))
-            if row is None:
+            if candidate.limit_status is not CandidateLimitStatus.RETAINED or (row is None and not include_unscored):
                 continue
             original = candidate is field.c0
             audit_payload = to_deterministic_json({
@@ -97,86 +99,53 @@ def policy_candidate_evidence(result: ReceiptCorrectionResult) -> dict[str, tupl
                 "configuration": result.config,
                 "region": result.region,
             })
-            admitted.append(CandidateEvidence(
-                candidate.candidate_id, candidate.value, original, True,
-                bool(row.replacement_support),
-                (not original and candidate.price is not None
+            if candidate.audit_status is None:
+                raise ValueError("Retained candidate has no constraint result.")
+            features = (tuple(None if missing else float(value) for value, missing in
+                              zip(row.values, row.missing_mask, strict=True)) if row
+                        else (None,) * len(FEATURE_SLOT_ORDER))
+            records.append(CandidateEvidence(
+                candidate.candidate_id, candidate.value, original,
+                candidate.audit_status is not CandidateAuditStatus.CONSTRAINT_REJECTED,
+                bool(candidate.replacement_support),
+                (not original and candidate.price is not None and row is not None
                  and candidate.price.status is PriceStatus.PRICE_SUPPORTED),
-                original or bool(row.replacement_support),
+                original or bool(candidate.replacement_support),
                 "sha256:" + sha256(audit_payload.encode("utf-8")).hexdigest(),
-                tuple(None if missing else float(value)
-                      for value, missing in zip(row.values, row.missing_mask, strict=True)),
+                features, candidate.normalized_key, candidate.evidence_rank,
+                excluded_as_price_only=candidate.audit_status is CandidateAuditStatus.REJECTED_PRICE_ONLY,
             ))
-        by_field[field_id] = tuple(admitted)
+        by_field[field_id] = tuple(records)
     return by_field
 
 
-def _decision_digest(field, settings, verified, reason, verification, ocr_sha256):
-    return sha256(canonical_bytes({
-        "source": ocr_sha256,
-        "field_id": field.original.field_id,
-        "c0": field.c0.candidate_id,
-        "candidate_audit": to_deterministic_json(field.candidates),
-        "settings": asdict(settings),
-        "reason": reason,
-        "scorer": verification.scorer.sha256,
-        "calibration": verification.calibration.sha256,
-        "verified": verified.decision.decision_evidence_sha256 if verified is not None else None,
-    })).hexdigest()
-
-
-def _review_original(field, settings, verified, reason, verification, ocr_sha256, conflict=None):
-    evidence = _decision_digest(field, settings, verified, reason, verification, ocr_sha256)
-    decision = FieldDecision(field.original.field_id, PolicyState.REVIEW_REQUIRED,
-                             settings.pantry_relevant, field.c0.value, field.c0.value,
-                             decision_evidence_sha256=evidence)
-    return ProposedFieldAudit(decision, field.c0.candidate_id, verified, reason, conflict)
-
-
-def _verify(field, candidates, settings, verification, ocr_sha256):
-    if field.c0.audit_status is not CandidateAuditStatus.SCORING_ELIGIBLE:
-        return _review_original(field, settings, None, "ORIGINAL_NOT_SCORING_ELIGIBLE",
-                                verification, ocr_sha256)
-    # Keep source-level conflicts in the same cached flag supplied to the policy.
-    conflict = (settings.unresolved_conflict or field.proposal_limit_exceeded
-                or field.reason == "CONFLICTING_NON_PRICE_EVIDENCE")
-    verified = verify_field(
-        field.original.field_id, settings.pantry_relevant, candidates, verification.scorer,
-        verification.calibration, settings.policy, replacement_margin=settings.replacement_margin,
-        unresolved_conflict=conflict,
-    )
-    evidence = _decision_digest(field, settings, verified, verified.reason, verification, ocr_sha256)
-    decision = replace(verified.decision, decision_evidence_sha256=evidence)
-    return ProposedFieldAudit(decision, verified.selected_candidate_id, verified, verified.reason, conflict)
-
-
-def _project_field(field, audit):
-    if audit.selected_candidate_id == field.c0.candidate_id:
+def _project_field(field, selected_id):
+    if selected_id == field.c0.candidate_id:
         return replace(field.original, confidence=None)
-    candidate = next(item for item in field.candidates if item.candidate_id == audit.selected_candidate_id)
+    candidate = next(item for item in field.candidates if item.candidate_id == selected_id)
     return replace(field.original, value=candidate.value, source_token_ids=candidate.output_token_ids,
                    status=FieldStatus.EXTRACTED, unresolved_reason=None, confidence=None)
 
 
-def _price_context_conflicts(correction, terminology, projected, changed):
-    store, date = correction.preview.store_name, correction.preview.purchase_date
-    selected_store = projected[store.field_id].value
-    selected_date = projected[date.field_id].value
-    store_changed = text_key(selected_store or "") != text_key(store.value or "")
-    if store_changed and terminology is not None:
-        store_changed = terminology.retailer_id(selected_store) != terminology.retailer_id(store.value)
-    date_changed = parse_generic_date(selected_date).normalized_value != parse_generic_date(date.value).normalized_value
-    row_changes = tuple(projected[field_id] for field_id in changed
-                        if projected[field_id].field_name in _PRICE_ROW_FIELDS)
-    return {
-        field.original.field_id for field in correction.fields
-        if any(candidate.price is not None and candidate.price.status in
-               (PriceStatus.PRICE_SUPPORTED, PriceStatus.PRICE_CONFLICT) for candidate in field.candidates)
-        and (store_changed or date_changed or any(
-            other.item_row_id == field.original.item_row_id and other.field_id != field.original.field_id
-            for other in row_changes
-        ))
-    }
+def _reconcile_selections(correction, resources, fields, selections):
+    original = correction.baseline.receipt_output
+    selected_ids = {key: selection.selected.candidate_id for key, selection in selections.items()}
+    projected = {key: _project_field(field, selected_ids[key])
+                 for key, field in fields.items()}
+    changed = {key for key, selection in selections.items() if selection.selected != selection.original}
+    reversions = {}
+    while True:
+        arithmetic, prices, discrepancies = final_receipt_conflicts(correction, resources, projected, selected_ids)
+        numeric = conflicting_numeric_changes(original, correction.b3.adjustments, projected,
+                                              changed, require_exact=True)
+        invalid = changed & (prices | numeric)
+        if not invalid:
+            return projected, reversions, arithmetic, prices, discrepancies
+        for key in invalid:
+            reversions[key] = "PRICE_CONTEXT_CHANGED" if key in prices else "JOINT_ARITHMETIC_CONFLICT"
+            selected_ids[key] = fields[key].c0.candidate_id
+            projected[key] = _project_field(fields[key], selected_ids[key])
+        changed -= invalid
 
 
 def run_proposed_receipt_v1(
@@ -194,31 +163,61 @@ def run_proposed_receipt_v1(
     original_output = baseline.receipt_output
     source = original_output.source_evidence
     ocr_sha256 = source_digest(source)
-    admitted = policy_candidate_evidence(correction)
-    fields = {field.original.field_id: field for field in correction.fields}
-    settings = {field_id: verification.settings_for(field) for field_id, field in fields.items()}
-    audits = {field_id: _verify(field, admitted[field_id], settings[field_id], verification, ocr_sha256)
-              for field_id, field in fields.items()}
+    candidates = policy_candidate_evidence(correction, include_unscored=True)
+    settings, selections = {}, {}
 
-    def revert(field_ids, reason):
-        for field_id in field_ids:
-            audits[field_id] = _review_original(fields[field_id], settings[field_id],
-                                                audits[field_id].verifier_result, reason, verification,
-                                                ocr_sha256, audits[field_id].unresolved_conflict)
+    def select(field):
+        key = field.original.field_id
+        rule = settings[key] = verification.settings_for(field)
+        selections[key] = select_field_candidates(candidates[key], verification.scorer, verification.calibration,
+                                                  rule.policy, rule.replacement_margin)
+        return selections[key].selected.value
 
-    projected = {field_id: _project_field(field, audits[field_id]) for field_id, field in fields.items()}
-    changed = {field_id for field_id, field in fields.items()
-               if audits[field_id].selected_candidate_id != field.c0.candidate_id}
-    price_conflicts = _price_context_conflicts(correction, resources.terminology, projected, changed)
-    revert(price_conflicts, "PRICE_CONTEXT_CHANGED")
-    for field_id in price_conflicts:
-        projected[field_id] = _project_field(fields[field_id], audits[field_id])
-    numeric_conflicts = conflicting_numeric_changes(
-        original_output, correction.b3.adjustments, projected, changed - price_conflicts, require_exact=True,
-    )
-    revert(numeric_conflicts, "JOINT_ARITHMETIC_CONFLICT")
-    for field_id in numeric_conflicts:
-        projected[field_id] = _project_field(fields[field_id], audits[field_id])
+    store, purchase_date = correction.fields[:2]
+    initial_fields = {f.original.field_id: f for f in correction.fields}
+    initial = correction
+    selected_store = select(store)
+    selected_date = select(purchase_date)
+    correction = rebind_item_context(correction, resources, selected_store, selected_date)
+    if correction is not initial:
+        candidates = policy_candidate_evidence(correction, include_unscored=True)
+    for field in correction.fields[2:]:
+        select(field)
+    fields = {f.original.field_id: f for f in correction.fields}
+    projected, reversions, arithmetic, prices, discrepancies = _reconcile_selections(
+        correction, resources, fields, selections)
+    audits = {}
+    for key, field in fields.items():
+        selection, rule = selections[key], settings[key]
+        final_id = field.c0.candidate_id if key in reversions else selection.selected.candidate_id
+        final_candidate = next(c for c in field.candidates if c.candidate_id == final_id)
+        price_conflict = rule.pantry_relevant and key in discrepancies
+        conflict = (rule.unresolved_conflict or field.proposal_limit_exceeded
+                    or field.source_conflict or selection.probability_conflict
+                    or key in arithmetic or key in prices or price_conflict
+                    or "CROSS_ROW_SOURCE_ASSOCIATION" in final_candidate.constraint_reasons)
+        reversion = "PRICE_CONTEXT_CHANGED" if key in prices else reversions.get(key)
+        verified = finalize_field(key, rule.pantry_relevant, selection, rule.policy,
+                                  unresolved_conflict=conflict, reversion=reversion)
+        evidence = canonical_bytes({
+            "field_id": key, "source": ocr_sha256, "resources": correction.resource_references,
+            "initial_context_candidates": (to_json_compatible(initial_fields[key].candidates)
+                                           if field.candidates != initial_fields[key].candidates else None),
+            "settings": asdict(rule), "scorer": verification.scorer.sha256, "calibration": verification.calibration.sha256,
+            "candidates": to_json_compatible(field.candidates), "scores": [asdict(a) for a in verified.audit],
+            "score_inputs": [asdict(c) for c in verified.candidate_inputs if c.admitted],
+            "original_candidate_id": field.c0.candidate_id, "provisional_candidate_id": selection.selected.candidate_id,
+            "final_candidate_id": verified.selected_candidate_id, "reversion": reversions.get(key),
+            "final_decision": asdict(verified.decision), "reason": verified.reason, "unresolved_conflict": conflict,
+            "source_conflict": field.source_conflict, "probability_conflict": selection.probability_conflict,
+            "arithmetic_conflict": key in arithmetic, "price_context_changed": key in prices,
+            "consequential_price_conflict": price_conflict, "selection_block": selection.blocking_reason,
+        })
+        decision = replace(verified.decision, decision_evidence_sha256=sha256(evidence).hexdigest())
+        # Retain the legacy absence of a verifier result when no candidate could be scored.
+        verifier = replace(verified, decision=decision) if any(c.admitted for c in candidates[key]) else None
+        audits[key] = ProposedFieldAudit(decision, verified.selected_candidate_id, verifier, verified.reason,
+                                         conflict, evidence.decode("utf-8"))
 
     output = replace(replace_fields(original_output, projected), extractor_version=VERSION)
     prediction = adapt_b2_result_to_prediction_receipt(
@@ -233,7 +232,8 @@ def run_proposed_receipt_v1(
     ) else PolicyState.AUTO_RESOLVED)
     return ProposedReceiptResearchResult(
         ResearchMethodState.POLICY_APPLIED, correction,
-        SystemOutput(prediction, PreResolutionDisposition(state, source.gate_result), decisions),
+        SystemOutput(prediction, PreResolutionDisposition(state, source.gate_result), decisions,
+                     decision_evidence=tuple(a.decision_evidence_json for a in audits.values())),
         tuple(audits.values()),
         output,
     )

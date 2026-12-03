@@ -24,7 +24,7 @@ def _manifest_digest(manifest):
 
 
 def _probability(value):
-    return type(value) in (int, float) and isfinite(value) and 0 <= value <= 1
+    return type(value) in (int, float) and 0 <= value <= 1
 
 
 @dataclass(frozen=True)
@@ -37,7 +37,7 @@ class CandidateEvidence:
     """
 
     candidate_id: str
-    value: str
+    value: str | None
     is_original: bool
     constraints_pass: bool
     has_non_price_support: bool
@@ -45,11 +45,14 @@ class CandidateEvidence:
     replacement_checks_pass: bool
     source_reference: str
     features: tuple[float | None, ...]
+    normalized_key: str | None = None
+    evidence_rank: tuple[int, str | None, int | None] | None = None
+    excluded_as_price_only: bool = False
 
     def __post_init__(self):
         flags = (self.is_original, self.constraints_pass, self.has_non_price_support,
-                 self.price_supports_change, self.replacement_checks_pass)
-        if (not self.candidate_id or not self.value or not self.source_reference
+                 self.price_supports_change, self.replacement_checks_pass, self.excluded_as_price_only)
+        if (not self.candidate_id or (self.constraints_pass and not self.value) or not self.source_reference
                 or any(type(flag) is not bool for flag in flags)):
             raise ValueError("Candidate identity, value and audited Boolean flags are required.")
         if type(self.features) is not tuple or len(self.features) != len(FEATURE_SLOT_ORDER):
@@ -61,11 +64,11 @@ class CandidateEvidence:
 
     @property
     def price_only(self):
-        return self.price_supports_change and not self.has_non_price_support
+        return self.excluded_as_price_only or (self.price_supports_change and not self.has_non_price_support)
 
     @property
     def admitted(self):
-        return self.is_original or (self.constraints_pass and not self.price_only)
+        return self.constraints_pass and (self.is_original or not self.price_only)
 
     def vector(self):
         return (tuple(0.0 if value is None else float(value) for value in self.features)
@@ -223,6 +226,7 @@ class VerifiedField:
     selected_candidate_id: str
     audit: tuple[CandidateScore, ...]
     reason: str
+    candidate_inputs: tuple[CandidateEvidence, ...]
 
 
 @dataclass(frozen=True)
@@ -231,78 +235,123 @@ class VerificationPolicy:
 
     acceptance_threshold: float
     force_review: bool
+    conflict_tolerance: float | None = None
 
     def __post_init__(self):
         if not (_probability(self.acceptance_threshold) and type(self.force_review) is bool):
             raise ValueError("The named policy needs valid, predeclared parameters.")
+        if self.conflict_tolerance is not None and not _probability(self.conflict_tolerance):
+            raise ValueError("Conflict tolerance must be a finite probability distance.")
+
+
+@dataclass(frozen=True)
+class CandidateSelection:
+    original: CandidateEvidence
+    selected: CandidateEvidence
+    audit: tuple[CandidateScore, ...]
+    blocking_reason: str | None
+    probability_conflict: bool
+    evidence_sha256: str
+    candidate_inputs: tuple[CandidateEvidence, ...]
+
+
+def _score_candidate(candidate, scorer, calibration):
+    identity = (candidate.candidate_id, candidate.source_reference)
+    if not candidate.admitted:
+        status = "CONSTRAINT_REJECTED" if not candidate.constraints_pass else "REJECTED_PRICE_ONLY"
+        return CandidateScore(*identity, status)
+    if scorer is None:
+        return CandidateScore(*identity, "PROBABILITY_UNAVAILABLE")
+    raw = scorer.raw(candidate)
+    if type(raw) not in (int, float) or not isfinite(raw):
+        return CandidateScore(*identity, "INVALID_RAW_SCORE")
+    probability = calibration.probability(scorer, raw) if calibration is not None else None
+    if probability is None:
+        return CandidateScore(*identity, "PROBABILITY_UNAVAILABLE", raw)
+    if not _probability(probability):
+        return CandidateScore(*identity, "INVALID_PROBABILITY", raw)
+    return CandidateScore(*identity, "SCORED", raw, probability)
+
+
+def select_field_candidates(candidates, scorer, calibration, policy, replacement_margin):
+    """Score all admitted candidates once and freeze a provisional value before receipt reconciliation."""
+    if (not candidates or not candidates[0].is_original or sum(c.is_original for c in candidates) != 1
+            or len({c.candidate_id for c in candidates}) != len(candidates)):
+        raise ValueError("An audited list must begin with its unique c0.")
+    if not _probability(replacement_margin):
+        raise ValueError("Theta_A requires a predeclared replacement margin.")
+    if calibration is not None and (scorer is None or calibration.scorer_sha256 != scorer.sha256):
+        raise ValueError("Calibration requires its bound frozen scorer.")
+
+    if policy is not None and not isinstance(policy, VerificationPolicy):
+        raise ValueError("Unsupported verification policy.")
+    original = selected = candidates[0]
+    audit = tuple(_score_candidate(c, scorer, calibration) for c in candidates)
+    required = [(c, a) for c, a in zip(candidates, audit, strict=True) if c.admitted]
+    blocking = next((a.status for _, a in required if a.probability is None), None)
+    conflict = False
+    if not original.admitted:
+        blocking = "ORIGINAL_NOT_SCORING_ELIGIBLE"
+    elif policy is None or policy.conflict_tolerance is None:
+        blocking = "CONFLICT_TOLERANCE_UNAVAILABLE"
+    elif blocking is None:
+        # Stable maximum preserves the existing frozen candidate order on equal probability.
+        best, score = max(required, key=lambda pair: pair[1].probability)
+        if (best.has_non_price_support and best.replacement_checks_pass
+                and score.probability - audit[0].probability >= replacement_margin):
+            selected = best
+        # Lexical identity and iteration order cannot resolve an evidential tie.
+        conflict = any(
+            (other.normalized_key or other.value) != (best.normalized_key or best.value)
+            and score.probability - other_score.probability <= policy.conflict_tolerance
+            and (best.evidence_rank is None or other.evidence_rank is None
+                 or best.evidence_rank == other.evidence_rank)
+            for other, other_score in required
+        )
+    evidence = _digest({
+        "candidates": [asdict(c) for c in candidates], "scores": [asdict(a) for a in audit],
+        "scorer": scorer.sha256 if scorer else None, "calibration": calibration.sha256 if calibration else None,
+        "policy": asdict(policy) if policy else None, "replacement_margin": replacement_margin,
+    })
+    return CandidateSelection(original, selected, audit, blocking, conflict, evidence, tuple(candidates))
+
+
+def finalize_field(field_id, pantry_relevant, selection, policy, *, unresolved_conflict, reversion=None):
+    """Apply the controller to the final receipt context without scoring candidates a second time."""
+    if type(unresolved_conflict) is not bool:
+        raise ValueError("A final field decision requires a known conflict state.")
+    selected = selection.original if reversion else selection.selected
+    probability = next(a.probability for a in selection.audit if a.candidate_id == selected.candidate_id)
+    reason = selection.blocking_reason or reversion
+    if reversion and not selection.blocking_reason:
+        # The old score used evidence that no longer establishes the selected probability.
+        probability = None
+    if reason is None:
+        if unresolved_conflict:
+            reason = "UNRESOLVED_CONFLICT"
+        elif policy.force_review or probability < policy.acceptance_threshold:
+            reason = "REVIEW_POLICY"
+        else:
+            reason = "ACCEPTED"
+    state = PolicyState.AUTO_RESOLVED if reason == "ACCEPTED" else PolicyState.REVIEW_REQUIRED
+    evidence = _digest({
+        "selection": selection.evidence_sha256, "provisional_candidate": selection.selected.candidate_id,
+        "final_candidate": selected.candidate_id, "conflict": unresolved_conflict, "reason": reason,
+        "reversion": reversion,
+    })
+    decision = FieldDecision(field_id, state, pantry_relevant, selection.original.value, selected.value,
+                             probability, evidence)
+    return VerifiedField(decision, selected.candidate_id, selection.audit, reason, selection.candidate_inputs)
 
 
 def verify_field(field_id: str, pantry_relevant: bool, candidates: tuple[CandidateEvidence, ...],
                  scorer: FrozenScorer | None, calibration: FrozenCalibration | None,
                  policy: VerificationPolicy, *, replacement_margin: float, unresolved_conflict: bool) -> VerifiedField:
-    """Apply post-source-gate scoring and the minimum selective controller.
-
-    The adapter owns source gate validation, audited ordering and determining
-    unresolved conflict/field impact under the frozen rules. These are never
-    derived from reference labels.
-    """
-    if (not candidates or not candidates[0].is_original or sum(c.is_original for c in candidates) != 1
-            or len({c.candidate_id for c in candidates}) != len(candidates)
-            or type(unresolved_conflict) is not bool):
-        raise ValueError("An audited list must begin with its unique c0.")
-    if not _probability(replacement_margin):
-        raise ValueError("Theta_A requires a predeclared replacement margin.")
-    if calibration is not None and scorer is None:
-        raise ValueError("Calibration requires its frozen scorer.")
-    if calibration is not None and calibration.scorer_sha256 != scorer.sha256:
-        raise ValueError("Mismatched frozen scorer and calibration.")
-    original = candidates[0]
-    audit = []
-    for candidate in candidates:
-        if not candidate.admitted:
-            status = "CONSTRAINT_REJECTED" if not candidate.constraints_pass else "REJECTED_PRICE_ONLY"
-            audit.append(CandidateScore(candidate.candidate_id, candidate.source_reference, status))
-        elif scorer is None:
-            audit.append(CandidateScore(candidate.candidate_id, candidate.source_reference, "PROBABILITY_UNAVAILABLE"))
-        else:
-            raw = scorer.raw(candidate)
-            probability = calibration.probability(scorer, raw) if calibration is not None else None
-            status = "SCORED" if probability is not None else "PROBABILITY_UNAVAILABLE"
-            audit.append(CandidateScore(candidate.candidate_id, candidate.source_reference, status, raw, probability))
-
-    selected = original
-    confidence = audit[0].probability
-    reason = "PROBABILITY_UNAVAILABLE"
-    if confidence is not None:
-        probabilities = {a.candidate_id: a.probability for a in audit if a.probability is not None}
-        best = max((c for c in candidates if c.candidate_id in probabilities),
-                   key=lambda c: probabilities[c.candidate_id])
-        if best.replacement_checks_pass and probabilities[best.candidate_id] - confidence >= replacement_margin:
-            selected = best
-            confidence = probabilities[best.candidate_id]
-        if not selected.constraints_pass:
-            reason = "CONSTRAINT_INELIGIBLE"
-        elif unresolved_conflict:
-            reason = "UNRESOLVED_CONFLICT"
-        elif policy.force_review or confidence < policy.acceptance_threshold:
-            reason = "REVIEW_POLICY"
-        else:
-            reason = "ACCEPTED"
-    state = PolicyState.AUTO_RESOLVED if reason == "ACCEPTED" else PolicyState.REVIEW_REQUIRED
-    evidence_digest = _digest({
-        "candidates": [asdict(c) for c in candidates],
-        "audit": [asdict(a) for a in audit],
-        "scorer_sha256": scorer.sha256 if scorer is not None else None,
-        "calibration_sha256": calibration.sha256 if calibration is not None else None,
-        "policy": asdict(policy),
-        "replacement_margin": replacement_margin,
-        "conflict": unresolved_conflict,
-        "selected_candidate": selected.candidate_id,
-        "reason": reason,
-    })
-    field = FieldDecision(field_id, state, pantry_relevant, original.value, selected.value,
-                          confidence, evidence_digest)
-    return VerifiedField(field, selected.candidate_id, tuple(audit), reason)
+    if type(unresolved_conflict) is not bool:
+        raise ValueError("A field decision requires a known conflict state.")
+    selection = select_field_candidates(candidates, scorer, calibration, policy, replacement_margin)
+    return finalize_field(field_id, pantry_relevant, selection, policy,
+                          unresolved_conflict=unresolved_conflict or selection.probability_conflict)
 
 
 @dataclass(frozen=True)

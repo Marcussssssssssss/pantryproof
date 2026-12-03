@@ -452,9 +452,9 @@ class PreResolutionDisposition:
             raise ValueError("Pre-resolution disposition cannot be COMMITTED.")
 
         if self.gate_result.decision is SourceEvidenceDecision.INSUFFICIENT:
-            if self.state is not PolicyState.FALLBACK_NO_UPDATE:
+            if self.state not in (PolicyState.FALLBACK_NO_UPDATE, PolicyState.FAILED):
                 raise ValueError(
-                    "Insufficient source evidence requires FALLBACK_NO_UPDATE."
+                    "Insufficient source evidence permits only fallback or a staged technical failure."
                 )
         elif self.state is PolicyState.FALLBACK_NO_UPDATE:
             raise ValueError(

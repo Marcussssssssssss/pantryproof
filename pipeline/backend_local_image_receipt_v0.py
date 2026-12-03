@@ -31,7 +31,7 @@ from pipeline.presentation_v1.local_image_projection_v0 import (
 )
 from pipeline.real_receipt_http_service_v1 import (
     CONTENT_TYPE, MAX_IMAGE_BYTES, MAX_IMAGE_DIMENSION,
-    ProcessingContext, ProcessingRefusal, ReceiptProcessor, ReceiptRequest,
+    ProcessingCause, ProcessingContext, ProcessingRefusal, ReceiptProcessor, ReceiptRequest,
 )
 
 if TYPE_CHECKING:
@@ -55,6 +55,10 @@ class LocalImageProcessingRefusal(RuntimeError):
     def __init__(self, code: str) -> None:
         self.code = code
         super().__init__(code)
+
+
+class _InvalidAdmission(LocalImageProcessingRefusal):
+    """The core received a request outside its input contract."""
 
 
 class AdmittedImageRequestV0(Protocol):
@@ -183,7 +187,7 @@ def _reserve(request: AdmittedImageRequestV0, policy: LiveGateApprovalV0) -> Loc
             )
     except (AttributeError, ValueError, TypeError):
         pass
-    raise LocalImageProcessingRefusal("INVALID_ADMITTED_REQUEST") from None
+    raise _InvalidAdmission("INVALID_ADMITTED_REQUEST") from None
 
 
 def _array(value, maximum: int) -> tuple:
@@ -252,11 +256,52 @@ def _snapshot_payload(recognition: RetainedLocalImageRecognitionV0) -> dict:
     return result
 
 
-def _recognize(provider, request, context) -> RetainedLocalImageRecognitionV0:
+def _prototype_ocr_diagnostic(stage: str, *, peak_job_bytes: int | None = None) -> None:
+    """Emit local, fixed diagnostic codes without exception or receipt details."""
+    import sys
+
+    try:
+        peak = "" if peak_job_bytes is None else f" peak_job_bytes={peak_job_bytes}"
+        print(f"PROTOTYPE_OCR_DIAGNOSTIC {stage}{peak}", file=sys.stderr, flush=True)
+    except Exception:
+        pass  # Diagnostics must not affect response or containment.
+
+
+_OCR_REFUSAL_STAGES = {
+    "INVALID_ADMITTED_IMAGE": "PNG_DECODE",
+    "INVALID_ADMITTED_REQUEST": "INPUT_ADMISSION",
+    "OCR_SOURCE_BINDING_MISMATCH": "OCR_BINDING",
+    "INVALID_RECOGNITION": "OCR_RESULT",
+    "INVALID_NATIVE_COMPLETION": "NATIVE_COMPLETION",
+    "NATIVE_EXECUTOR_BUSY": "NATIVE_BUSY",
+    "NATIVE_TEARDOWN_UNCONFIRMED": "NATIVE_TEARDOWN",
+    "PROCESSOR_UNAVAILABLE": "NATIVE_UNAVAILABLE",
+    "DEADLINE_EXCEEDED": "OCR_DEADLINE",
+    "CANCELLED": "OCR_CANCELLED",
+}
+
+
+def _recognize(provider, request, context, *, prototype=False) -> RetainedLocalImageRecognitionV0:
     try:
         recognition = provider(request, context)
+    except LocalImageProcessingRefusal as refusal:
+        recognition = None
+        _checkpoint(context)
+        code = refusal.code if type(refusal.code) is str else None
+        if prototype and code != "OCR_ENGINE_FAILURE":
+            _prototype_ocr_diagnostic(_OCR_REFUSAL_STAGES.get(code, "OCR_PROVIDER"))
+        if code in _OCR_REFUSAL_STAGES:
+            raise LocalImageProcessingRefusal(code) from None
+    except TimeoutError:
+        _checkpoint(context)
+        raise LocalImageProcessingRefusal("DEADLINE_EXCEEDED") from None
     except Exception:
         recognition = None
+        if prototype:
+            _prototype_ocr_diagnostic("OCR_PROVIDER")
+    else:
+        if prototype and type(recognition) is not RetainedLocalImageRecognitionV0:
+            _prototype_ocr_diagnostic("OCR_PROVIDER_RESULT")
     _checkpoint(context)
     if type(recognition) is not RetainedLocalImageRecognitionV0:
         raise ValueError("OCR failed or returned no completed recognition.")
@@ -265,6 +310,8 @@ def _recognize(provider, request, context) -> RetainedLocalImageRecognitionV0:
         or type(recognition.image_sha256) is not str
         or recognition.image_sha256 != request.image_sha256
     ):
+        if prototype:
+            _prototype_ocr_diagnostic("OCR_BINDING")
         raise LocalImageProcessingRefusal("OCR_SOURCE_BINDING_MISMATCH")
     return recognition
 
@@ -346,9 +393,11 @@ class LocalImageReceiptProcessorV0:
                               method=self.proposed_method, expected_dimensions=dimensions)
         attempt = RetainedLocalImageAttemptV0(context.request_id, context.image_id)
         failure = LocalImageFailureV0.OCR_ENGINE_FAILURE
+        recognition = None
         try:
-            recognition = _recognize(runtime.provider, reserved, budget)
+            recognition = _recognize(runtime.provider, reserved, budget, prototype=prototype)
             if prototype and (recognition.width, recognition.height) != dimensions:
+                _prototype_ocr_diagnostic("OCR_BINDING")
                 raise LocalImageProcessingRefusal("OCR_SOURCE_BINDING_MISMATCH")
             raw = _snapshot_payload(recognition)
             _checkpoint(budget)
@@ -433,31 +482,39 @@ class LocalImageReceiptProcessorV0:
             if attempt.correction is not None and self.correction_observer is not None:
                 self.correction_observer(attempt.correction)
                 _checkpoint(budget)
-            if self.attempt_observer is not None:
-                self.attempt_observer(attempt)
-                _checkpoint(budget)
-            return payload
         except LocalImageProcessingRefusal as refusal:
             if self.attempt_observer is not None:
                 self.attempt_observer(replace(attempt, refusal_code=refusal.code))
             raise
         except Exception:
-            pass
+            if prototype and failure is LocalImageFailureV0.OCR_ENGINE_FAILURE and recognition is not None:
+                _prototype_ocr_diagnostic("OCR_RESULT_ADAPTER")
+            attempt = replace(attempt, failure=failure)
+            try:
+                payload = _terminal_failure(context, attempt, failure, budget, project)
+            except LocalImageProcessingRefusal as refusal:
+                if self.attempt_observer is not None:
+                    self.attempt_observer(replace(attempt, refusal_code=refusal.code))
+                raise
         if self.attempt_observer is not None:
-            self.attempt_observer(replace(attempt, failure=failure))
-        return _terminal_failure(context, attempt, failure, budget, project)
+            self.attempt_observer(attempt)
+        return payload
 
 
 def as_t09_receipt_processor_v0(processor: LocalImageReceiptProcessorV0) -> ReceiptProcessor:
     """Adapt the core to T09's public request, processing context and refusals."""
 
-    def process(request: ReceiptRequest, context: ProcessingContext, /) -> bytes | ProcessingRefusal:
+    def process(request: ReceiptRequest, context: ProcessingContext, /) -> bytes | ProcessingRefusal | ProcessingCause:
         budget = LocalImageProcessingContextV0(context.deadline, _T09CancellationSignal(context))
         try:
             payload = processor(request, budget)
             _checkpoint(budget)
+        except _InvalidAdmission:
+            return ProcessingRefusal.FAILED
         except LocalImageProcessingRefusal as refusal:
-            return _T09_REFUSALS.get(refusal.code, ProcessingRefusal.FAILED)
+            if refusal.code in _T09_REFUSALS:
+                return _T09_REFUSALS[refusal.code]
+            return ProcessingCause.__members__.get(refusal.code, ProcessingCause.PROCESSOR_FAILURE)
         return payload
 
     return process

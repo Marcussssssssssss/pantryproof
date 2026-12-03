@@ -26,27 +26,31 @@ import org.junit.Test
 class T09HttpTransportTest {
     private val testToken = "a".repeat(64)
 
-    @Test fun approvedOriginAndCredentialAreExplicitAndProcessLocal() {
-        T09ProcessingConfig.clear()
-        try {
-            assertFalse(T09ProcessingConfig.isConfigured())
-            assertTrue(T09ProcessingConfig.isCapable("com.pantryproof.prototype.t09live"))
-            assertFalse(T09ProcessingConfig.isCapable("com.pantryproof.prototype"))
-            assertFalse(T09ProcessingConfig.isCapable("com.pantryproof.prototype.s04fake"))
-            assertThrows(IllegalArgumentException::class.java) { T09ProcessingConfig.configure("https", "10.0.2.2", 8765, "fake") }
-            assertThrows(IllegalArgumentException::class.java) { T09ProcessingConfig.configure("http", "127.0.0.1", 8765, "fake") }
-            assertThrows(IllegalArgumentException::class.java) { T09ProcessingConfig.configure("http", "10.0.2.2", 8766, "fake") }
-            assertThrows(IllegalArgumentException::class.java) { T09ProcessingConfig.configure("http", "10.0.2.2", 8765, "fake\r\nInjected") }
-            assertThrows(IllegalArgumentException::class.java) { T09ProcessingConfig.configure("http", "10.0.2.2", 8765, "") }
-            T09ProcessingConfig.configure("http", "10.0.2.2", 8765, testToken)
-            val configured = checkNotNull(T09ProcessingConfig.take())
-            assertEquals(testToken, configured.credential())
-            assertNull(T09ProcessingConfig.take())
-            configured.clear()
-            assertNull(configured.credential())
-        } finally {
-            T09ProcessingConfig.clear()
+    @Test fun pairingOnlyAllowsLoopbackOrPinnedPrivateWifi() {
+        assertTrue(T09ProcessingConfig.isCapable("com.pantryproof.prototype.t09live"))
+        assertFalse(T09ProcessingConfig.isCapable("com.pantryproof.prototype"))
+        assertFalse(T09ProcessingConfig.isCapable("com.pantryproof.prototype.s04fake"))
+        val pin = "b".repeat(64)
+        val usb = checkNotNull(T09ProcessingConfig.Pairing.parse(testToken))
+        assertEquals(T09ProcessingConfig.HOST, usb.session().host)
+        assertNull(usb.session().certificatePin)
+        val setup = "https://192.168.1.8:8765 $pin $testToken"
+        val wifi = checkNotNull(T09ProcessingConfig.Pairing.parse(setup))
+        assertEquals(setup, wifi.encode())
+        assertEquals("192.168.1.8", wifi.session().address().hostAddress)
+        assertEquals(pin, wifi.session().certificatePin)
+        assertEquals(testToken, wifi.use(T09ProcessingConfig.Connection.USB).session().credential())
+        assertEquals(setup, T09ProcessingConfig.Pairing.parse(testToken, wifi)?.encode())
+        listOf("http://192.168.1.8:8765", "https://203.0.113.5:8765", "https://192.168.1.8:8766",
+            "https://localhost:8765", "https://192.168.01.8:8765", "https://192.168.1.8:8765/path").forEach {
+            assertNull(T09ProcessingConfig.Pairing.parse("$it $pin $testToken"))
         }
+        assertNull(T09ProcessingConfig.Pairing.parse("https://192.168.1.8:8765 $testToken"))
+        assertNull(T09ProcessingConfig.Pairing.parse("$setup\r\nInjected"))
+        val configured = wifi.session()
+        configured.clear()
+        assertNull(configured.credential())
+        assertEquals(testToken, wifi.session().credential())
     }
 
     @Test fun sendsExactRequestAndPreservesResponseBytesForLiveValidation() {
@@ -56,13 +60,13 @@ class T09HttpTransportTest {
         T09HttpTransport(session, { 0 }, ::png, openSocket = { socket }).use { transport ->
             val payload = (submit(transport) as ReceiptProcessingDelivery.ReviewEnvelope).body.takeBytes()
             assertArrayEquals(body, payload)
-            assertEquals("10.0.2.2", (socket.destination as InetSocketAddress).address.hostAddress)
+            assertEquals(T09ProcessingConfig.HOST, (socket.destination as InetSocketAddress).address.hostAddress)
             assertEquals(8765, (socket.destination as InetSocketAddress).port)
             assertEquals(5000, socket.connectTimeout)
             assertEquals(125_000, socket.firstReadTimeout)
             val image = png()
             val exact = (
-                "POST /v1/receipts/process HTTP/1.1\r\nHost: 10.0.2.2:8765\r\n" +
+                "POST /v1/receipts/process HTTP/1.1\r\nHost: ${T09ProcessingConfig.HOST}:8765\r\n" +
                     "Content-Type: image/png\r\nContent-Length: ${image.size}\r\nConnection: close\r\n" +
                     "X-Request-Id: ${SyntheticReceiptPresentationPayload.REQUEST_ID}\r\n" +
                     "X-Image-Id: ${SyntheticReceiptPresentationPayload.IMAGE_ID}\r\n" +
@@ -348,7 +352,7 @@ class T09HttpTransportTest {
         ("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nCache-Control: no-store\r\n" +
             "Connection: close\r\nContent-Length: $size\r\n\r\n").encodeToByteArray()
 
-    private fun session() = T09ProcessingConfig.Session("http", "10.0.2.2", 8765, testToken)
+    private fun session() = T09ProcessingConfig.Session("http", T09ProcessingConfig.HOST, 8765, testToken)
 
     private class FakeSocket(
         private val input: InputStream,

@@ -7,7 +7,7 @@ from io import BytesIO
 from threading import Lock
 from typing import Protocol
 
-from PIL import Image
+from PIL import Image, ImageFilter
 
 from pipeline.backend_local_image_receipt_v0 import (
     LocalImageOcrRequestV0,
@@ -21,6 +21,20 @@ from pipeline.backend_local_image_receipt_v0 import (
 from pipeline.presentation_v1.conformance import _protocol_id
 from pipeline.presentation_v1.local_image_projection_v0 import LocalImagePresentationContextV0
 from pipeline.real_receipt_http_service_v1 import CONTENT_TYPE, MAX_IMAGE_BYTES, _png_for_decoding
+
+
+class RasterPreparationProfile(str, Enum):
+    """Host transformations only. Historical capture and runtime pins retain their identities."""
+
+    WHITE_BGR8_V0 = "white-bgr8-v0"
+    MEDIAN_STRETCH_BGR8_V1 = "median-stretch-bgr8-v1"
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class ProfiledLocalImageOcrRequest(LocalImageOcrRequestV0):
+    """Trusted host selection for one admitted request, independent of transport headers."""
+
+    preparation_profile: RasterPreparationProfile
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -42,6 +56,8 @@ class NativeLocalImageInputV0:
 
     binding: NativeLocalImageBindingV0
     packed_bgr8: bytes
+    # Producer-side metadata. Worker transport binds the raster bytes by digest.
+    preparation_profile: RasterPreparationProfile | None = None
 
 
 class NativeLocalImageStatusV0(Enum):
@@ -96,10 +112,37 @@ class NativeLocalImageExecutorV0(Protocol):
     ) -> NativeLocalImageCompletionV0: ...
 
 
+def _enhanced_bgr8(rgb: Image.Image, context: LocalImageProcessingContextV0) -> bytes:
+    """median-stretch-bgr8-v1, after the historical RGBA-on-white composite.
+
+    Each RGB channel uses the fifth of nine samples in a centered 3x3 window.
+    Border coordinates clamp to the nearest edge. Then stretch each channel's
+    observed [low, high] to [0, 255], rounding to nearest with ties up. A flat
+    channel is unchanged. Fixed integer operations preserve the top-down grid;
+    no resizing, rotation, color management, randomness or learned parameters.
+    """
+    _checkpoint(context)
+    with rgb.filter(ImageFilter.MedianFilter(3)) as filtered:
+        _checkpoint(context)
+        table = []
+        for low, high in filtered.getextrema():
+            span = high - low
+            if span == 0:
+                table.extend(range(256))
+            else:
+                table.extend(max(0, min(255, ((v - low) * 255 + span // 2) // span)) for v in range(256))
+        with filtered.point(table) as stretched:
+            return stretched.tobytes("raw", "BGR")
+
+
 def _prepare_frame(
     request: LocalImageOcrRequestV0, context: LocalImageProcessingContextV0
 ) -> tuple[NativeLocalImageInputV0, bytes, LocalImagePresentationContextV0]:
-    if type(request) is not LocalImageOcrRequestV0:
+    if type(request) is LocalImageOcrRequestV0:
+        profile = RasterPreparationProfile.WHITE_BGR8_V0
+    elif type(request) is ProfiledLocalImageOcrRequest and type(request.preparation_profile) is RasterPreparationProfile:
+        profile = request.preparation_profile
+    else:
         raise LocalImageProcessingRefusal("INVALID_ADMITTED_REQUEST")
     presentation = request.presentation
     encoded = request.encoded_image
@@ -134,7 +177,12 @@ def _prepare_frame(
                 with image.convert("RGBA") as rgba, rgba.getchannel("A") as alpha:
                     with Image.new("RGB", image.size, "white") as rgb:
                         rgb.paste(rgba, (0, 0), alpha)
-                        pixels = rgb.tobytes("raw", "BGR")
+                        if profile is RasterPreparationProfile.MEDIAN_STRETCH_BGR8_V1:
+                            pixels = _enhanced_bgr8(rgb, context)
+                        else:
+                            pixels = rgb.tobytes("raw", "BGR")
+    except LocalImageProcessingRefusal:
+        raise
     except Exception:
         _checkpoint(context)
         raise LocalImageProcessingRefusal("INVALID_ADMITTED_IMAGE") from None
@@ -147,7 +195,7 @@ def _prepare_frame(
             attempt_id, request_id, image_id, encoded_digest, sha256(pixels).hexdigest(),
             width, height,
         ),
-        pixels,
+        pixels, profile,
     )
     return frame, encoded, presentation
 

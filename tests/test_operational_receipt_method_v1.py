@@ -29,7 +29,8 @@ def _verification_record():
         "calibration_sha256": calibration.sha256,
         "field_settings": {name.value: {
             "pantry_relevant": True,
-            "policy": {"acceptance_threshold": 0.5, "force_review": name is ReceiptFieldName.ITEM_DESCRIPTION},
+            "policy": {"acceptance_threshold": 0.5, "force_review": name is ReceiptFieldName.ITEM_DESCRIPTION,
+                       "conflict_tolerance": 0.0},
             "replacement_margin": 0.0,
             "unresolved_conflict": False,
         } for name in ReceiptFieldName},
@@ -168,3 +169,16 @@ def test_proposed_preflight_refuses_invalid_artifacts(approved_export, defect):
         del method["verification"]["field_settings"]["QUANTITY"]
     with pytest.raises(bootstrap.DevelopmentBootstrapRefusal):
         bootstrap._prepare_launch(manifest, bootstrap._preflight_deadline())
+
+@pytest.mark.parametrize("value", ("omitted", None, True, -0.01, 1.01, float("nan"), float("inf"), "0.1"))
+def test_operational_artifact_refuses_missing_or_invalid_tolerance(value):
+    from pipeline.operational_receipt_method_v1 import decode_frozen_receipt_verification
+
+    record = json.loads(json.dumps(_verification_record()))
+    policy = record["field_settings"]["QUANTITY"]["policy"]
+    if value == "omitted":
+        del policy["conflict_tolerance"]
+    else:
+        policy["conflict_tolerance"] = value
+    with pytest.raises(ValueError):
+        decode_frozen_receipt_verification(record)

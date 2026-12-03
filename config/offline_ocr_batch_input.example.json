@@ -1,0 +1,18 @@
+{
+  "schema": "pantryproof-offline-ocr-batch-input-v1",
+  "scope": "smoke",
+  "images": [
+    {
+      "image_id": "smoke-001",
+      "source_path": "D:\\PantryProof-Private\\smoke\\smoke-001.png",
+      "source_sha256": "REPLACE_WITH_THE_EXPECTED_ORIGINAL_SHA256"
+    },
+    {
+      "image_id": "smoke-002",
+      "source_path": "D:\\PantryProof-Private\\smoke\\smoke-002.jpg",
+      "source_sha256": "REPLACE_WITH_THE_EXPECTED_ORIGINAL_SHA256",
+      "png_path": "D:\\PantryProof-Private\\smoke\\smoke-002-approved.png",
+      "png_sha256": "REPLACE_WITH_THE_EXPECTED_PROCESSING_PNG_SHA256"
+    }
+  ]
+}

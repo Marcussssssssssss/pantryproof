@@ -1,0 +1,66 @@
+{
+  "scope": "APPLICATION_DEVELOPMENT_LOOPBACK_V1",
+  "gate_policy_sha256": "7911c21a79b3efaeef139769d515c64b6f08c1e75efabfc3a2df3d887318a0c8",
+  "profile": {
+    "configuration": {
+      "path": "Lib/site-packages/paddlex/configs/pipelines/OCR.yaml",
+      "length": 1037,
+      "sha256": "32b833e0484237a62d1b400e717179eaa2e8c26b2148d10aadaa25450721f431"
+    },
+    "launcher": {
+      "path": "Scripts/python.exe",
+      "length": 255320,
+      "sha256": "200d001707ed494066ef00e31e38330e32490c2a74a450ca5d66d2179396fd0e"
+    },
+    "detector": [
+      {
+        "path": "PP-OCRv6_medium_det/inference.json",
+        "length": 312150,
+        "sha256": "0f1a7ec35da36173529c7a60238b7f7919e3831929c3f700ad90ad4896adecd5"
+      },
+      {
+        "path": "PP-OCRv6_medium_det/inference.pdiparams",
+        "length": 61960476,
+        "sha256": "85218d2e3d98f5a21c58b4220627be923a97aee5db3cc71f39536ab31ac53960"
+      },
+      {
+        "path": "PP-OCRv6_medium_det/inference.yml",
+        "length": 886,
+        "sha256": "7298d5ead546584af2504d03355f881ac7a7bc0eb1e282d3e159277c1d0af871"
+      }
+    ],
+    "recognizer": [
+      {
+        "path": "PP-OCRv6_medium_rec/inference.json",
+        "length": 221814,
+        "sha256": "0b2e25e990bd072f1bf77d59d67d508bce6c4bd44af6624e0fb27d6da2cd00e8"
+      },
+      {
+        "path": "PP-OCRv6_medium_rec/inference.pdiparams",
+        "length": 76465087,
+        "sha256": "1b01c79a914587933f615569e75de54f2e638ebb5d3f3b3c1b38c24ede8c7319"
+      },
+      {
+        "path": "PP-OCRv6_medium_rec/inference.yml",
+        "length": 150580,
+        "sha256": "991b700facf5b50a7de193468207d5f4255b538dde0d312ae3b7c7a9b6873129"
+      }
+    ]
+  },
+  "receipt_method": {
+    "method_id": "PROPOSED_RECEIPT_V1",
+    "region": "W.P. Kuala Lumpur",
+    "resource_snapshot": {
+      "path": "resources/receipt_pricecatcher_kl_v1.json",
+      "length": 14994,
+      "sha256": "47f224c9a020cfa31f5692f3289f14e5080638ab777a2683900ca3beda18dda6"
+    },
+    "price_rule": null,
+    "correction_config": {
+      "candidate_limit": 4,
+      "proposal_limit": 24,
+      "confidence_floor": "0.50"
+    },
+    "verification": null
+  }
+}

@@ -1,8 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="t09_debug_configuration_title">Configure development processing</string>
-    <string name="t09_debug_configuration_instructions">Enter the temporary credential for one receipt processing session. You can then select a receipt image.</string>
-    <string name="t09_debug_bearer_hint">Ephemeral bearer credential</string>
-    <string name="t09_debug_configure">Configure one session</string>
-    <string name="t09_debug_invalid_bearer">Enter 64 lowercase hexadecimal characters, without spaces or a prefix.</string>
+    <string name="t09_debug_configuration_title">Companion connection</string>
+    <string name="t09_debug_configuration_instructions">Start the PantryProof companion on your computer. Enter its USB pairing code or paste the Wi-Fi setup string. PantryProof remembers the pairing on this device.</string>
+    <string name="t09_debug_bearer_hint">Pairing details</string>
+    <string name="t09_debug_configure">Pair companion</string>
+    <string name="t09_debug_invalid_bearer">Enter the complete USB code or Wi-Fi setup string displayed by the companion.</string>
+    <string name="companion_using_usb">USB selected</string>
+    <string name="companion_using_wifi">Wi-Fi selected at %1$s</string>
+    <string name="companion_unpaired">No companion paired</string>
+    <string name="companion_use_usb">Use USB</string>
+    <string name="companion_use_wifi">Use Wi-Fi</string>
+    <string name="companion_forget">Forget companion</string>
+    <string name="companion_forget_confirmation">Remove the saved pairing from this phone?</string>
+    <string name="companion_storage_error">The phone could not update the saved pairing. Try again.</string>
 </resources>

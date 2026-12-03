@@ -44,6 +44,7 @@ internal data class PurchaseRecord(
     val fieldAudit: List<ApprovedField> = emptyList(),
     val source: PurchaseSource = PurchaseSource.SCANNED,
     val arithmeticAcknowledged: Boolean = false,
+    val rowAudit: List<ReceiptRowAudit> = emptyList(),
 ) {
     fun json() = JSONObject().put("confirmationId", confirmationId).put("store", store).put("date", date.toString())
         .put("total", total.toPlainString()).put("rows", JSONArray(rows.map(PurchasedRow::json)))
@@ -55,6 +56,7 @@ internal data class PurchaseRecord(
                 put("source", source.code)
                 put("arithmeticAcknowledged", arithmeticAcknowledged)
             }
+            if (rowAudit.isNotEmpty()) put("rowAudit", JSONArray(rowAudit.map(ReceiptRowAudit::json)))
         }
 
     companion object {
@@ -69,6 +71,7 @@ internal data class PurchaseRecord(
             j.textOrNull("evidence"), j.textOrNull("original"), j.getJSONArray("fieldAudit").objects().map(ApprovedField::read),
             if (j.has("source")) requireNotNull(PurchaseSource.fromCode(j.get("source") as String)) else PurchaseSource.SCANNED,
             if (j.has("arithmeticAcknowledged")) j.get("arithmeticAcknowledged") as Boolean else false,
+            j.optJSONArray("rowAudit")?.objects()?.map(ReceiptRowAudit::read).orEmpty(),
         )
     }
 }
@@ -85,6 +88,7 @@ internal data class ReceiptConfirmation(
     val incompleteAcknowledged: Boolean,
     val evidenceDigest: String?,
     val originalDigest: String? = null,
+    val rowAudit: List<ReceiptRowAudit> = emptyList(),
 ) {
     fun fingerprint(): String {
         val payload = JSONObject()
@@ -104,7 +108,20 @@ internal data class ReceiptConfirmation(
             .put("incompleteAcknowledged", incompleteAcknowledged)
             .put("evidenceDigest", evidenceDigest)
             .apply { originalDigest?.let { put("originalDigest", it) } }
+            .apply { if (rowAudit.isNotEmpty()) put("rowAudit", JSONArray(rowAudit.map(ReceiptRowAudit::json))) }
         return sha256(payload.toString().encodeToByteArray())
+    }
+}
+
+internal data class ReceiptRowAudit(val id: String, val action: Action, val includedInInventory: Boolean?) {
+    enum class Action { RETAINED, ADDED, REMOVED }
+
+    fun json() = JSONObject().put("id", id).put("action", action.name)
+        .put("includedInInventory", includedInInventory ?: JSONObject.NULL)
+
+    companion object {
+        fun read(j: JSONObject) = ReceiptRowAudit(j.getString("id"), Action.valueOf(j.getString("action")),
+            if (j.isNull("includedInInventory")) null else j.getBoolean("includedInInventory"))
     }
 }
 

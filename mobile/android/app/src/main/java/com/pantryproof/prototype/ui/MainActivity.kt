@@ -22,7 +22,6 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.provider.MediaStore
-import android.security.NetworkSecurityPolicy
 import android.text.Editable
 import android.text.InputFilter
 import android.text.InputType
@@ -86,6 +85,7 @@ import com.pantryproof.prototype.data.ReceiptProcessingRequest
 import com.pantryproof.prototype.data.SyntheticReceiptProcessingTransport
 import com.pantryproof.prototype.data.T09HttpTransport
 import com.pantryproof.prototype.data.T09ProcessingConfig
+import com.pantryproof.prototype.data.CompanionPairingStore
 import com.pantryproof.prototype.image.ReceiptCaptureStore
 import com.pantryproof.prototype.image.ReceiptCrop
 import com.pantryproof.prototype.image.ReceiptZoom
@@ -187,6 +187,7 @@ class MainActivity : ComponentActivity() {
 
     private data class CropEditorDraft(val uri: Uri, val crop: ReceiptCrop, val expanded: Boolean)
     private var selectedImageSource: LocalImageSource? = null
+    private var selectedImageForDevelopment = false
     private var ownsSelectedGalleryReadGrant = false
     private var selectedCaptureFileName: String? = null
     private var pendingCaptureUri: Uri? = null
@@ -245,6 +246,8 @@ class MainActivity : ComponentActivity() {
     private val reviewPreferences by lazy { getSharedPreferences("receipt-review-preferences", MODE_PRIVATE) }
     private var keepOriginal = false
     private var liveSession: T09ProcessingConfig.Session? = null
+    private val companionPairing by lazy { CompanionPairingStore(this) }
+    private var startLiveWhenPrepared = false
     private var livePhase = T09HttpTransport.Phase.PREPARING
     private var liveCancelled = false
     private var liveReviewDraft: LiveReceiptReviewDraft? = null
@@ -292,6 +295,8 @@ class MainActivity : ComponentActivity() {
         selectedImageSource = savedInstanceState?.getString("selectedImageSource")
             ?.let { runCatching { LocalImageSource.valueOf(it) }.getOrNull() }
             ?: selectedImageUri?.let { LocalImageSource.GALLERY }
+        selectedImageForDevelopment = developmentAvailable &&
+            savedInstanceState?.getBoolean("selectedImageForDevelopment") == true
         ownsSelectedGalleryReadGrant =
             savedInstanceState?.getBoolean("ownsSelectedGalleryReadGrant") == true
         selectedCaptureFileName = savedInstanceState?.getString("selectedCaptureFileName")
@@ -301,7 +306,10 @@ class MainActivity : ComponentActivity() {
             "HOME", "ADD_RECEIPT" -> Screen.INVENTORY
             Screen.DEVELOPMENT.name, Screen.PROCESSING_DEMO.name, Screen.DETAILS.name, Screen.REVIEW.name ->
                 Screen.valueOf(name).takeIf { developmentAvailable }
-            Screen.SELECTED_PROCESSING.name -> if (developmentAvailable) Screen.SELECTED_PROCESSING else Screen.PREVIEW
+            Screen.SELECTED_PROCESSING.name ->
+                if (selectedImageForDevelopment || (developmentAvailable && !T09ProcessingConfig.isCapable(packageName))) {
+                    Screen.SELECTED_PROCESSING
+                } else Screen.PREVIEW
             Screen.T09_PROCESSING.name -> if (developmentAvailable && T09ProcessingConfig.isCapable(packageName)) {
                 Screen.T09_PROCESSING
             } else Screen.PREVIEW
@@ -424,6 +432,7 @@ class MainActivity : ComponentActivity() {
             outState.putBoolean("cropEditorExpanded", it.expanded)
         }
         outState.putString("selectedImageSource", selectedImageSource?.name)
+        outState.putBoolean("selectedImageForDevelopment", selectedImageForDevelopment)
         outState.putBoolean("ownsSelectedGalleryReadGrant", ownsSelectedGalleryReadGrant)
         outState.putString("selectedCaptureFileName", selectedCaptureFileName)
         outState.putString("pendingCaptureUri", pendingCaptureUri?.toString())
@@ -489,6 +498,8 @@ class MainActivity : ComponentActivity() {
 
     private fun handleImageResult(resultCode: Int, data: Intent?) {
         if (resultCode != RESULT_OK) return
+        val forDevelopment = developmentAvailable && (currentScreen == Screen.DEVELOPMENT ||
+            currentScreen == Screen.PREVIEW && selectedImageForDevelopment)
         val uri = data?.data ?: data?.clipData?.firstUri()
         if (uri == null) {
             imageInputNotice = ImageInputNotice.IMAGE_UNAVAILABLE
@@ -507,6 +518,7 @@ class MainActivity : ComponentActivity() {
         preview.recycle()
         val ownsReadGrant = persistGalleryReadPermission(uri, data?.flags ?: 0)
         replaceSelectedImage(uri, LocalImageSource.GALLERY, captureFileName = null)
+        selectedImageForDevelopment = forDevelopment
         ownsSelectedGalleryReadGrant = ownsReadGrant
         if (currentScreen == Screen.PREVIEW) {
             render()
@@ -584,15 +596,10 @@ class MainActivity : ComponentActivity() {
             viewId = R.id.home_processing_demo) { navigate(Screen.PROCESSING_DEMO) })
         add(ui.actionButton(getString(R.string.v5_selected_test_source), PantryActionStyle.SECONDARY,
             viewId = R.id.v5_development_image) { launchImagePicker() })
-        if (T09ProcessingConfig.isCapable(packageName)) {
-            val configuration = Intent().setClassName(
-                packageName, "com.pantryproof.prototype.T09DebugConfigurationActivity",
-            )
-            packageManager.resolveActivity(configuration, 0)?.let { entry ->
-                add(ui.actionButton(entry.loadLabel(packageManager).toString(), PantryActionStyle.SECONDARY) {
-                    startActivity(configuration)
-                })
-            }
+        receiptProcessingConfiguration()?.let { configuration ->
+            add(ui.actionButton(getString(R.string.receipt_processing_setup), PantryActionStyle.SECONDARY) {
+                startActivity(configuration)
+            })
         }
         if (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0) {
             val usbFixture = Intent().setClassName(packageName, "com.pantryproof.prototype.UsbFixtureActivity")
@@ -602,6 +609,26 @@ class MainActivity : ComponentActivity() {
                 })
             }
         }
+    }
+
+    private fun receiptProcessingConfiguration(): Intent? {
+        if (!T09ProcessingConfig.isCapable(packageName)) return null
+        val intent = Intent().setClassName(packageName, "com.pantryproof.prototype.T09DebugConfigurationActivity")
+        return intent.takeIf { packageManager.resolveActivity(it, 0) != null }
+    }
+
+    private fun processSelectedReceipt() {
+        if (currentScreen != Screen.PREVIEW || selectedImageUri == null) return
+        val session = companionPairing.read()?.session()
+        if (session == null) {
+            receiptProcessingConfiguration()?.let(::startActivity)
+            return
+        }
+        liveSession = session
+        startLiveWhenPrepared = true
+        livePhase = T09HttpTransport.Phase.PREPARING
+        liveCancelled = false
+        navigate(Screen.T09_PROCESSING)
     }
 
     private fun enqueueProcessingWorker(worker: ExecutorService, action: () -> Unit) {
@@ -828,9 +855,15 @@ class MainActivity : ComponentActivity() {
         }
         val processingScreen = if (live) Screen.T09_PROCESSING else Screen.SELECTED_PROCESSING
         val onChanged: () -> Unit = {
-            if (currentScreen == processingScreen &&
-                selectedProcessingHandler === handler && selectedProcessingController != null
-            ) render()
+            val active = selectedProcessingController
+            if (currentScreen == processingScreen && selectedProcessingHandler === handler && active != null) {
+                if (live && startLiveWhenPrepared && active.canStart) {
+                    startLiveWhenPrepared = false
+                    active.start()
+                } else {
+                    render()
+                }
+            }
         }
         // Capture exactly this URI and crop. No worker reads later Activity selection values.
         val uri = selectedImageUri
@@ -919,6 +952,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun disposeSelectedImageProcessing() {
+        startLiveWhenPrepared = false
         liveReviewDraft?.discard()
         liveReviewDraft = null
         liveCollapsed.clear()
@@ -936,6 +970,7 @@ class MainActivity : ComponentActivity() {
         try {
             controller?.dispose()
         } finally {
+            liveSession?.clear()
             liveSession = null
             // Remove only deadline callbacks. Queued preparation callbacks release stale snapshots.
             handler?.removeCallbacksAndMessages(handler)
@@ -958,9 +993,15 @@ class MainActivity : ComponentActivity() {
         val input = controller.inputState
         val finished = current as? ReceiptProcessingLifecycle.State.Finished
         val result = (finished?.outcome as? ReceiptProcessingLifecycle.Outcome.Presentation)?.result
-        if (live && (finished?.outcome as? ReceiptProcessingLifecycle.Outcome.HttpRefusal)?.status in setOf(401, 503) &&
-            T09ProcessingConfig.current() === liveSession
-        ) T09ProcessingConfig.clear()
+        val refusal = finished?.outcome as? ReceiptProcessingLifecycle.Outcome.HttpRefusal
+        val trustFailure = finished?.outcome == ReceiptProcessingLifecycle.Outcome.LocalFailure.COMPANION_TRUST_FAILURE
+        if (live && finished != null && liveReviewDraft == null) {
+            LiveReceiptReviewDraft.from(finished)?.let { draft ->
+                draft.keepOriginal = keepOriginal
+                liveReviewDraft = draft
+                return renderLiveReceiptReview(draft)
+            }
+        }
         setScreen(getString(if (live) R.string.t09_processing_title else R.string.selected_processing_title), true) {
             if (live || current !is ReceiptProcessingLifecycle.State.Pending && result !is ReceiptPresentationUiResult.Available) {
                 add(bodyText(getString(if (live) R.string.t09_processing_notice else R.string.v4_test_boundary)))
@@ -1017,6 +1058,13 @@ class MainActivity : ComponentActivity() {
                 isFocusable = true
                 isFocusableInTouchMode = true
             })
+            if (live && (trustFailure || refusal?.status == 401)) {
+                receiptProcessingConfiguration()?.let { configuration ->
+                    add(ui.actionButton(getString(R.string.receipt_processing_setup), PantryActionStyle.SECONDARY) {
+                        startActivity(configuration)
+                    })
+                }
+            }
             add(space(6))
             add(bodyText(getString(if (selectedImageCrop == null) {
                 R.string.selected_processing_full
@@ -1038,14 +1086,18 @@ class MainActivity : ComponentActivity() {
                         controller.cancel()
                     }
                 })
-            } else {
-                val refusal = finished?.outcome as? ReceiptProcessingLifecycle.Outcome.HttpRefusal
+            } else if (!live || input != SelectedImageProcessingController.InputState.PREPARING) {
+                val canRetryHttp = refusal?.status !in setOf(401, 406) && !trustFailure
                 val canRetry = live && finished != null && result !is ReceiptPresentationUiResult.Available &&
-                    refusal?.status !in setOf(401, 406, 503) &&
+                    canRetryHttp &&
                     (result as? ReceiptPresentationUiResult.ProcessingFailed)?.retryable != false
                 val canStart = controller.canStart || canRetry
                 val start = ui.actionButton(
-                    getString(if (live) R.string.t09_processing_start else R.string.selected_processing_start),
+                    getString(when {
+                        canRetry -> R.string.receipt_processing_retry
+                        live -> R.string.t09_processing_start
+                        else -> R.string.selected_processing_start
+                    }),
                     PantryActionStyle.PRIMARY,
                     enabled = canStart, viewId = R.id.selected_processing_start,
                 ) {
@@ -1146,6 +1198,10 @@ class MainActivity : ComponentActivity() {
             }
             updateCounts()
             add(included)
+            add(ui.actionButton("Add purchased item", PantryActionStyle.SECONDARY) { showAddPurchasedItem(draft) })
+            if (draft.removed.isNotEmpty()) {
+                add(ui.actionButton("Restore removed items", PantryActionStyle.TERTIARY) { showRemovedReceiptItems(draft) })
+            }
             draft.items.forEachIndexed { index, item ->
                 val itemFields = LinearLayout(this@MainActivity).apply {
                     orientation = LinearLayout.VERTICAL
@@ -1166,6 +1222,9 @@ class MainActivity : ComponentActivity() {
                                 (mapping.referenceUnit?.let { " · Reference unit $it" } ?: "")))
                         }
                     }
+                    addView(ui.actionButton("Remove from receipt", PantryActionStyle.TERTIARY) {
+                        if (liveReviewDraft === draft && draft.remove(item)) preserveReviewScroll()
+                    })
                 }
                 add(sections.add(item.rowId, "Item ${index + 1}", itemFields, subtitle = item.description.displayed))
                 add(space(8))
@@ -1191,9 +1250,9 @@ class MainActivity : ComponentActivity() {
     })
 
     private fun reviewFieldRow(draft: LiveReceiptReviewDraft, field: LiveReceiptReviewDraft.Field): View {
-        val backend = requireNotNull(field.backend)
+        val backend = field.backend
         val status = when (field.reviewState) {
-            LiveReceiptReviewDraft.UserReviewState.UNREVIEWED -> when (backend.disposition.name) {
+            LiveReceiptReviewDraft.UserReviewState.UNREVIEWED -> when (backend?.disposition?.name) {
                 "AUTO_ACCEPTED" -> "Policy accepted"
                 "REVIEW_REQUIRED" -> "Review required"
                 else -> "Unverified"
@@ -1204,14 +1263,66 @@ class MainActivity : ComponentActivity() {
             LiveReceiptReviewDraft.UserReviewState.UNRESOLVED -> "Left unresolved"
         }
         val value = field.displayed?.let { current ->
-            when (backend.role) {
+            when (field.role) {
                 ReceiptFieldRole.UNIT_PRICE, ReceiptFieldRole.LINE_TOTAL, ReceiptFieldRole.RECEIPT_TOTAL -> "RM\u00A0$current"
                 else -> current
             }
         } ?: if (field.legitimateAbsence() != null) "No unit price printed" else "No approved value"
-        val conflict = if (backend.price.status == "PRICE_CONFLICT") " · Price conflict" else ""
-        return ui.actionRow(reviewRoleLabel(backend.role), "$value · $status$conflict",
-            resource = null, chevron = ui.icon(R.drawable.ic_sage_right), action = { showFieldEvidence(draft, field) })
+        val conflict = if (backend?.price?.status == "PRICE_CONFLICT") " · Price conflict" else ""
+        return ui.actionRow(reviewRoleLabel(field.role), "$value · $status$conflict",
+            resource = null, chevron = ui.icon(R.drawable.ic_sage_right), action = {
+                if (backend == null) editLiveReviewField(field) else showFieldEvidence(draft, field)
+            })
+    }
+
+    private fun showAddPurchasedItem(draft: LiveReceiptReviewDraft) {
+        val form = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), dp(8))
+        }
+        val roles = listOf(ReceiptFieldRole.ITEM_DESCRIPTION, ReceiptFieldRole.QUANTITY,
+            ReceiptFieldRole.UNIT_PRICE, ReceiptFieldRole.LINE_TOTAL)
+        val inputs = roles.associateWith { role ->
+            val name = role == ReceiptFieldRole.ITEM_DESCRIPTION
+            val price = role == ReceiptFieldRole.UNIT_PRICE || role == ReceiptFieldRole.LINE_TOTAL
+            val helper = if (role == ReceiptFieldRole.UNIT_PRICE) "Leave blank if no unit price was printed." else ""
+            val control = reviewField("", reviewRoleLabel(role), "", helper,
+                if (name) InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+                else InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL,
+                prefix = "RM".takeIf { price }, sessionOnly = true)
+            control.field.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
+            control.field.imeOptions = EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+            form.addView(control.container)
+            control.field
+        }
+        val dialog = AlertDialog.Builder(this).setTitle("Add purchased item")
+            .setView(ScrollView(this).apply { addView(form) })
+            .setNegativeButton(android.R.string.cancel, null).setPositiveButton("Add item", null).show()
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            if (liveReviewDraft !== draft) return@setOnClickListener
+            val (description, quantity, unitPrice, lineTotal) = roles.map { inputs.getValue(it).text.toString() }
+            when (val result = draft.addPurchasedItem(description, quantity, unitPrice, lineTotal, state.currentLocalDate())) {
+                is LiveReceiptReviewDraft.AddedItem.Invalid -> inputs.getValue(result.role).apply {
+                    error = liveReviewFieldError(result.role)
+                    requestFocus()
+                }
+                is LiveReceiptReviewDraft.AddedItem.Ready -> {
+                    dialog.dismiss()
+                    preserveReviewScroll()
+                }
+                LiveReceiptReviewDraft.AddedItem.Inactive -> dialog.dismiss()
+            }
+        }
+    }
+
+    private fun showRemovedReceiptItems(draft: LiveReceiptReviewDraft) {
+        val removed = draft.removed
+        val labels = removed.map { item -> item.description.displayed ?: item.description.original.value ?: "Unresolved item" }
+        AlertDialog.Builder(this).setTitle("Restore removed items")
+            .setItems(labels.toTypedArray()) { _, index ->
+                if (liveReviewDraft === draft && draft.restore(removed[index])) preserveReviewScroll()
+            }
+            .setNegativeButton(android.R.string.cancel, null).show()
     }
 
     private fun preserveReviewScroll() {
@@ -1247,12 +1358,12 @@ class MainActivity : ComponentActivity() {
         }
         candidate("Selected pre-review value", LiveReceiptReviewDraft.CandidateSource.SELECTED_PRE_REVIEW,
             backend.selected.id, backend.selected.raw)
-        candidate("Original B2 value", LiveReceiptReviewDraft.CandidateSource.ORIGINAL_B2_C0,
+        candidate("Original extraction", LiveReceiptReviewDraft.CandidateSource.ORIGINAL_B2_C0,
             backend.original.value.id, backend.original.value.raw)
         backend.recommendation?.let {
             val recommendation = (listOf(backend.original.value) + backend.alternatives.map { item -> item.value })
                 .first { item -> item.id == it.candidateId }
-            text("Development recommendation · ${it.recommendation} · ${recommendation.raw ?: "Missing"} · ${it.reason}")
+            text("Correction suggestion · ${it.recommendation} · ${recommendation.raw ?: "Missing"} · ${it.reason}")
         }
         text("Backend decision · ${backend.disposition.name}")
         text("Calibrated probability · ${backend.probability?.toPlainString() ?: "Unavailable · ${backend.probabilityUnavailableReason}"}")
@@ -1264,7 +1375,7 @@ class MainActivity : ComponentActivity() {
         text(priceEvidenceLabel(backend.price))
         addFieldSource(content, draft, backend.selected.tokenIds, "Selected OCR evidence")
         if (backend.original.value.tokenIds != backend.selected.tokenIds) {
-            addFieldSource(content, draft, backend.original.value.tokenIds, "Original B2 OCR evidence")
+            addFieldSource(content, draft, backend.original.value.tokenIds, "Original OCR evidence")
         }
         backend.alternatives.forEachIndexed { index, alternative ->
             content.addView(divider())
@@ -1330,33 +1441,39 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun editLiveReviewField(field: LiveReceiptReviewDraft.Field) {
-        val role = requireNotNull(field.backend).role
+        val role = field.role
         val control = EditText(this).apply {
             isSaveEnabled = false
             importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
             imeOptions = EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
             setSingleLine()
-            setText(field.displayed ?: field.backend.selected.canonical.orEmpty())
+            setText(field.displayed ?: field.backend?.selected?.canonical.orEmpty())
             if (role in setOf(ReceiptFieldRole.QUANTITY, ReceiptFieldRole.UNIT_PRICE, ReceiptFieldRole.LINE_TOTAL, ReceiptFieldRole.RECEIPT_TOTAL)) {
                 inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
             }
             if (role == ReceiptFieldRole.PURCHASE_DATE) hint = "YYYY-MM-DD"
+            if (role == ReceiptFieldRole.UNIT_PRICE && field.backend == null) hint = "Leave blank if no unit price was printed"
         }
         val dialog = AlertDialog.Builder(this).setTitle("Edit ${reviewRoleLabel(role).lowercase(Locale.ROOT)}")
             .setView(control).setPositiveButton("Apply edit", null).setNegativeButton(android.R.string.cancel, null).show()
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
             if (!field.edit(control.text.toString(), state.currentLocalDate())) {
-                control.error = when (role) {
-                    ReceiptFieldRole.PURCHASE_DATE -> "Enter a valid purchase date in YYYY-MM-DD."
-                    ReceiptFieldRole.QUANTITY -> "Enter a positive decimal with up to three fractional places."
-                    ReceiptFieldRole.STORE_NAME, ReceiptFieldRole.ITEM_DESCRIPTION -> "Enter a value."
-                    else -> "Enter an MYR amount with two decimal places."
-                }
+                control.error = liveReviewFieldError(role)
                 return@setOnClickListener
+            }
+            if (role == ReceiptFieldRole.UNIT_PRICE && field.backend == null && control.text.isBlank()) {
+                field.markPriceNotPrinted()
             }
             dialog.dismiss()
             preserveReviewScroll()
         }
+    }
+
+    private fun liveReviewFieldError(role: ReceiptFieldRole): String = when (role) {
+        ReceiptFieldRole.PURCHASE_DATE -> "Enter a valid purchase date in YYYY-MM-DD."
+        ReceiptFieldRole.QUANTITY -> "Enter a positive decimal with up to three fractional places."
+        ReceiptFieldRole.STORE_NAME, ReceiptFieldRole.ITEM_DESCRIPTION -> "Enter a value."
+        else -> "Enter an MYR amount with two decimal places."
     }
 
     private fun showBulkOffer(draft: LiveReceiptReviewDraft) {
@@ -1382,8 +1499,14 @@ class MainActivity : ComponentActivity() {
         AlertDialog.Builder(this).setTitle("Choose confirmation mode")
             .setMessage("$count included · ${draft.items.size - count} excluded from inventory")
             .setNegativeButton(android.R.string.cancel, null)
-            .setNeutralButton("Inventory only") { _, _ -> showFinalConfirmation(draft, ReceiptConfirmationMode.INVENTORY_ONLY) }
-            .setPositiveButton("Inventory and receipt") { _, _ -> showFinalConfirmation(draft, ReceiptConfirmationMode.INVENTORY_AND_RECEIPT) }
+            .apply {
+                if (count > 0) setNeutralButton("Inventory only") { _, _ ->
+                    showFinalConfirmation(draft, ReceiptConfirmationMode.INVENTORY_ONLY)
+                }
+            }
+            .setPositiveButton(if (count == 0) "Receipt only" else "Inventory and receipt") { _, _ ->
+                showFinalConfirmation(draft, ReceiptConfirmationMode.INVENTORY_AND_RECEIPT)
+            }
             .show()
     }
 
@@ -1404,6 +1527,7 @@ class MainActivity : ComponentActivity() {
                     addView(bodyText(getString(R.string.confirmation_item_excluded, name)))
                 }
             }
+            if (draft.removed.isNotEmpty()) addView(bodyText("Removed from receipt · ${draft.removed.size}"))
             plan.history?.let { addView(bodyText("${purchaseCount(it)} · RM ${it.total.toPlainString()}"))
                 addView(bodyText(if (plan.keepOriginal) "Save image to receipt history" else "Save receipt details only")) }
         }
@@ -1412,8 +1536,13 @@ class MainActivity : ComponentActivity() {
             minHeight = dp(48)
             content.addView(this)
         } else null
+        val title = when {
+            plan.history == null -> "Confirm inventory only"
+            plan.stock.isEmpty() -> "Confirm and save receipt"
+            else -> "Confirm inventory and save receipt"
+        }
         val dialog = AlertDialog.Builder(this)
-            .setTitle(if (plan.history == null) "Confirm inventory only" else "Confirm inventory and save receipt")
+            .setTitle(title)
             .setView(ScrollView(this).apply { addView(content) })
             .setNegativeButton(R.string.review_keep_editing, null)
             .setPositiveButton("Confirm", null)
@@ -1434,7 +1563,7 @@ class MainActivity : ComponentActivity() {
             val worker = selectedProcessingWorker ?: return@setOnClickListener
             receiptCommitInProgress = true
             val saving = AlertDialog.Builder(this).setTitle("Saving confirmation")
-                .setMessage("Saving the approved items on this device.")
+                .setMessage("Saving on this device.")
                 .setCancelable(false).show()
             liveReviewConfirmation = saving
             enqueueProcessingWorker(worker) {
@@ -1448,7 +1577,9 @@ class MainActivity : ComponentActivity() {
                         ManualInventoryStore.Commit.COMMITTED, ManualInventoryStore.Commit.REPLAYED -> {
                             state.refreshDurableInventory()
                             if (liveReviewDraft === draft && lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
-                                pendingInventorySuccess = receiptSuccess(approved.stock.map { it.id })
+                                pendingInventorySuccess = if (approved.stock.isEmpty()) {
+                                    InventorySuccess(R.string.sage_receipt_confirmed, "Receipt saved to history.", emptyList())
+                                } else receiptSuccess(approved.stock.map { it.id })
                                 returnToInventory()
                                 state.acknowledgeConfirmations(setOf(approved.identity))
                             } else {
@@ -1485,18 +1616,21 @@ class MainActivity : ComponentActivity() {
                     } else presentationStatePanel(outcome.result, live = true)
                 is ReceiptProcessingLifecycle.Outcome.HttpRefusal -> httpRefusalPanel(outcome.status)
                 ReceiptProcessingLifecycle.Outcome.LocalFailure.PROTOCOL_FAILURE -> ui.statePanel(
-                    "Invalid backend response", "Confirm the backend build supports receipt-review v1 before retrying.",
+                    "Companion response interrupted", companionRecoveryMessage(), PantryBannerTone.ERROR,
+                )
+                ReceiptProcessingLifecycle.Outcome.LocalFailure.COMPANION_TRUST_FAILURE -> ui.statePanel(
+                    getString(R.string.companion_trust_error_title), getString(R.string.companion_trust_error_body),
                     PantryBannerTone.ERROR,
                 )
                 ReceiptProcessingLifecycle.Outcome.LocalFailure.IMAGE_LIMIT -> ui.statePanel(
                     "Image cannot be sent", "Go back and recrop or choose a smaller receipt image.", PantryBannerTone.ERROR,
                 )
                 ReceiptProcessingLifecycle.Outcome.LocalFailure.TIMEOUT -> ui.statePanel(
-                    getString(R.string.t09_processing_timeout), getString(R.string.t09_processing_recovery),
+                    getString(R.string.t09_processing_timeout), companionRecoveryMessage(),
                     PantryBannerTone.INFO,
                 )
                 else -> ui.statePanel(
-                    getString(R.string.t09_processing_failure), getString(R.string.t09_processing_recovery),
+                    getString(R.string.receipt_companion_error_title), companionRecoveryMessage(),
                     PantryBannerTone.ERROR,
                 )
             }
@@ -1516,17 +1650,22 @@ class MainActivity : ComponentActivity() {
         return ui.statePanel(getString(title), getString(body), PantryBannerTone.INFO)
     }
 
+    private fun companionRecoveryMessage() = getString(
+        if (liveSession?.scheme == "https") R.string.receipt_companion_wifi_error_body
+        else R.string.receipt_companion_error_body,
+    )
+
     private fun httpRefusalPanel(status: Int): View {
         val message = when (status) {
             400 -> "The backend refused this request. Go back, reopen the submitted frame and try again."
-            401 -> "The session credential was refused. Open Development Tools and enter the current approved credential."
+            401 -> getString(R.string.receipt_companion_code_refused)
             406 -> "This backend does not offer receipt-review v1. Ask the operator to verify the approved backend build."
             413 -> "The image is too large. Go back and crop it more tightly."
             415 -> "The backend refused the image format. Try importing or capturing a fresh image."
             422 -> "The backend could not read the submitted image. Recrop, replace it, or enter the receipt manually."
-            429 -> "The backend is busy and may still be releasing the prior attempt. Wait, then tap Process to retry."
+            429 -> "The companion is busy. Wait a moment, then tap Retry processing."
             500 -> "The backend failed to produce a result. Retry once it is ready, or enter the receipt manually."
-            503 -> "The backend is unavailable. Ask the operator to confirm cleanup and session authorization, then configure the fresh credential."
+            503 -> companionRecoveryMessage()
             504 -> "The backend reached its time limit. Wait for cleanup before making a new explicit attempt."
             else -> "Go back and check the approved local backend."
         }
@@ -1655,6 +1794,7 @@ class MainActivity : ComponentActivity() {
         }
         selectedImageUri = uri
         selectedImageSource = source
+        selectedImageForDevelopment = false
         selectedCaptureFileName = captureFileName
         imageInputNotice = null
     }
@@ -1669,6 +1809,7 @@ class MainActivity : ComponentActivity() {
         selectedImageUri = null
         selectedImageCrop = null
         selectedImageSource = null
+        selectedImageForDevelopment = false
         selectedCaptureFileName = null
         pendingCaptureUri = null
         pendingCaptureFileName = null
@@ -1765,9 +1906,9 @@ class MainActivity : ComponentActivity() {
     private fun renderPreview() = setScreen(getString(R.string.preview_title), true) {
         val uri = selectedImageUri
         val imageSource = selectedImageSource
-        val liveAvailable = developmentAvailable && T09ProcessingConfig.isCapable(packageName) && T09ProcessingConfig.isConfigured() &&
-            NetworkSecurityPolicy.getInstance().isCleartextTrafficPermitted(T09ProcessingConfig.HOST)
-        if (liveAvailable || (imageSource == null && state.presentationResult is ReceiptPresentationUiResult.Available)) {
+        val configuration = receiptProcessingConfiguration()
+        val forDevelopment = developmentAvailable && (selectedImageForDevelopment || configuration == null)
+        if (imageSource != null || state.presentationResult is ReceiptPresentationUiResult.Available) {
             add(ui.progressHeader(1, getString(R.string.v5_step_preview)))
             add(space(10))
         }
@@ -1794,7 +1935,7 @@ class MainActivity : ComponentActivity() {
                 )).apply { id = R.id.preview_image_error })
                 sticky(ui.actionButton(getString(R.string.preview_choose_another), PantryActionStyle.PRIMARY,
                     viewId = R.id.preview_choose_another) { launchImagePicker() })
-                if (developmentAvailable) {
+                if (forDevelopment) {
                     add(ui.actionButton(getString(R.string.selected_processing_action), PantryActionStyle.SECONDARY,
                         enabled = false, viewId = R.id.preview_process_selected) {})
                     add(ui.actionButton(getString(R.string.preview_use_demo_instead), PantryActionStyle.TERTIARY,
@@ -1818,7 +1959,7 @@ class MainActivity : ComponentActivity() {
                     }.apply { contentDescription = getString(R.string.preview_choose_another) },
                     ui.compactToolbarAction(getString(R.string.sage_remove), R.drawable.ic_sage_trash, R.id.preview_remove_image) {
                         switchToSyntheticDemo()
-                        if (developmentAvailable) render() else goBack()
+                        if (forDevelopment) render() else goBack()
                     }.apply { contentDescription = getString(R.string.preview_remove_image) },
                 ))
                 imageInputNotice?.let { notice ->
@@ -1839,32 +1980,28 @@ class MainActivity : ComponentActivity() {
                     add(bodyText(getString(R.string.crop_applied)).apply { id = R.id.preview_crop_status })
                 }
                 add(originalRetentionChoice())
+                val processAvailable = forDevelopment || configuration != null
                 val manual = ui.actionButton(getString(R.string.manual_start_action),
-                    if (developmentAvailable) PantryActionStyle.TERTIARY else PantryActionStyle.PRIMARY,
+                    if (processAvailable) PantryActionStyle.TERTIARY else PantryActionStyle.PRIMARY,
                     viewId = R.id.preview_continue) { startManualReceipt() }
-                if (!developmentAvailable) {
+                if (!processAvailable) {
                     add(space(8))
                     add(ui.statePanel(getString(R.string.receipt_processing_unavailable),
                         getString(R.string.receipt_processing_manual_fallback), PantryBannerTone.INFO))
                     sticky(manual)
                     return@setScreen
                 }
-                val test = ui.actionButton(getString(R.string.selected_processing_action),
-                    if (liveAvailable) PantryActionStyle.SECONDARY else PantryActionStyle.PRIMARY,
-                    viewId = R.id.preview_process_selected) { navigate(Screen.SELECTED_PROCESSING) }
-                if (liveAvailable) {
-                    add(space(8))
-                    add(test)
-                    sticky(ui.actionButton(getString(R.string.t09_processing_action), PantryActionStyle.PRIMARY) {
-                        T09ProcessingConfig.current()?.let { session ->
-                            liveSession = session
-                            livePhase = T09HttpTransport.Phase.PREPARING
-                            liveCancelled = false
-                            navigate(Screen.T09_PROCESSING)
-                        }
-                    })
+                if (forDevelopment) {
+                    sticky(ui.actionButton(getString(R.string.selected_processing_action), PantryActionStyle.PRIMARY,
+                        viewId = R.id.preview_process_selected) { navigate(Screen.SELECTED_PROCESSING) })
                 } else {
-                    sticky(test)
+                    configuration?.let {
+                        add(ui.actionButton(getString(R.string.receipt_processing_setup), PantryActionStyle.TERTIARY) {
+                            startActivity(it)
+                        })
+                    }
+                    sticky(ui.actionButton(getString(R.string.t09_processing_action), PantryActionStyle.PRIMARY,
+                        viewId = R.id.preview_process_selected, action = ::processSelectedReceipt))
                 }
                 add(space(8))
                 add(manual)
@@ -3167,6 +3304,12 @@ class MainActivity : ComponentActivity() {
         updateInventoryBrowseResults(announceImmediately = true)
     }
 
+    private fun companionConnectionEntry(): View? = receiptProcessingConfiguration()?.let { configuration ->
+        ui.iconButton(R.drawable.ic_companion_connection, getString(R.string.receipt_processing_setup)) {
+            startActivity(configuration)
+        }
+    }
+
     private fun receiptHistoryEntry(): View = ui.iconButton(R.drawable.ic_sage_receipt, "Receipt history", R.id.receipt_history) {
         historyIdentity = null
         navigate(Screen.HISTORY)
@@ -4317,6 +4460,7 @@ class MainActivity : ComponentActivity() {
         val stackedActions = inventory && ui.stacked()
         val headerActions = if (inventory) LinearLayout(this).apply {
             if (developmentAvailable) addView(developmentEntry())
+            companionConnectionEntry()?.let { addView(it) }
             addView(receiptHistoryEntry())
             addView(addInventoryEntry())
         } else null

@@ -9,11 +9,11 @@ algorithm:
   public_api: "extract_b2(source_evidence: ReceiptSourceEvidence) -> B2ExtractionResult"
   contract_version: "0"
   implementation_commit: null
-  implementation_sha256: null
-  manifest_sha256: null
+  implementation_sha256: "31eee8c4505e537532c424c958b2a35887a6ee7de615ba963dac3023e23363a2"
+  manifest_sha256: "c62327b79fc8c49243fe801361d53032444c9820510da0d48fc97be7ec62766f"
   note: >-
-    Hashes and an implementation commit are intentionally unset while this
-    development implementation is uncommitted and not held-out frozen.
+    The source is Git-tracked and clean at R01-C verification.
+    Provisional byte identities are recorded. Formal freeze and commit identity remain pending.
 
 input_contract:
   type: "ReceiptSourceEvidence"
@@ -173,7 +173,7 @@ spatial_graph:
   vertical_edges:
     endpoints: "cells on later lines at most three line indices apart"
     distance: "minimum of absolute right-edge and horizontal-centre differences"
-    maximum: "derived column tolerance"
+    maximum: "derived column tolerance + 1e-9, inclusive"
     decoder_use: "required to establish repeated-column support"
   output_visibility: "internal only"
 
@@ -190,9 +190,11 @@ column_grouping:
   exactly_one_eligible_group: "append token"
   zero_eligible_groups: "start new candidate"
   multiple_eligible_groups: "start new candidate; do not choose by token ID"
+  candidate_order: "Increasing right edge, centre y, token ID."
+  membership: "abs(token.right - column.median_right) <= column_tolerance + epsilon; retain all matching column indices."
   support_requirement: "at least two distinct visual-line indices"
   representative: "median member right edge"
-  order: "left to right by representative right edge"
+  order: "Increasing representative right edge, then member token IDs."
 
 deterministic_ordering:
   token_views:
@@ -234,6 +236,9 @@ receipt_role_assignment:
       - "PURCHASE DATE"
       - "TRANSACTION DATE"
     anchored_priority: true
+    sole_anchor: "Requires a safe visual line in the upper half including epsilon."
+    value: "Strip for grammar and datetime.date validation. Emit the observed field text."
+    numeric_interpretations: "Try both orders. Distinct valid readings are ambiguous. A single valid reading or coincident valid readings are valid."
     multiple_anchored: "UNRESOLVED with all candidate token references"
     unanchored_fallback: "unique non-ambiguous complete date in upper half"
     supported_forms:
@@ -308,7 +313,7 @@ description_continuation:
     - "not THANK YOU, PLEASE COME AGAIN, or RECEIPT COPY"
   geometry_requirements:
     - "edge gap within derived maximum"
-    - "left-edge difference within derived tolerance"
+    - "left-edge difference <= derived tolerance + 1e-9"
   uniqueness_rule: >-
     Attach only when the description has exactly one eligible row and that row
     has exactly one eligible description.
@@ -319,6 +324,14 @@ description_continuation:
   concatenation_order: "vertical reading order"
   unattached_line_creates_row: false
 
+identity_and_receipt_status:
+  row_ids: "Visual lines and sorted output rows are numbered from zero. The public row ID is {receipt_id}:b2:row:{index:06d}."
+  item_field_ids: "Append a colon and the lowercase field name with underscores converted to hyphens."
+  aggregation_population: "Store name, purchase date, receipt total, and every field of each emitted item."
+  FAILED: "Zero fields are EXTRACTED on the sufficient-source branch."
+  EXTRACTED: "At least one item exists and every field in the population is EXTRACTED."
+  PARTIAL: "At least one field is extracted and the complete-receipt condition is unmet."
+
 missing_and_unresolved:
   MISSING: "no supported observed candidate is assigned; no value or confidence"
   UNRESOLVED: >-
@@ -327,6 +340,65 @@ missing_and_unresolved:
   EXTRACTED: "directly observed non-empty value with source token references"
   field_confidence: null
   raw_ocr_confidence_promoted: false
+
+# Flags are the effective CPython re.Pattern.flags (32 = UNICODE, 34 = UNICODE | IGNORECASE).
+# Each literal key refers to the exact expanded pattern in literal_grammars, including any anchors.
+compiled_regex:
+  _AMOUNT_FULL_RE: {literal: amount_full, flags: 34, calls: [fullmatch]}
+  _AMOUNT_FIND_RE: {literal: amount_find, flags: 34, calls: [search, finditer]}
+  _QUANTITY_FULL_RE: {literal: quantity_full, flags: 32, calls: [fullmatch]}
+  _MULTIPLIER_FULL_RE: {literal: multiplier_full, flags: 32, calls: [fullmatch]}
+  _DATE_ANCHOR_RE: {literal: date_anchor, flags: 34, calls: [fullmatch]}
+  _TOTAL_ANCHOR_RE: {literal: total_anchor, flags: 34, calls: [fullmatch]}
+  _ANY_TOTAL_ANCHOR_RE: {literal: any_total_anchor, flags: 34, calls: [match]}
+  _NON_ITEM_ANCHOR_RE: {literal: non_item_anchor, flags: 34, calls: [match]}
+  _FINANCIAL_SUMMARY_RE: {literal: financial_summary, flags: 34, calls: [fullmatch]}
+  _COLUMN_HEADER_RE: {literal: column_header, flags: 34, calls: [fullmatch]}
+  _FOOTER_TEXT_RE: {literal: footer_text, flags: 34, calls: [fullmatch]}
+  _FULL_ITEM_RE: {literal: full_item, flags: 34, calls: [fullmatch]}
+  _PARTIAL_ITEM_RE: {literal: partial_item, flags: 34, calls: [fullmatch]}
+  _AMBIGUOUS_MULTIPLIER_RE: {literal: ambiguous_multiplier, flags: 34, calls: [fullmatch]}
+  _UNMARKED_WHOLE_ITEM_RE: {literal: unmarked_whole_item, flags: 34, calls: [fullmatch]}
+  _ISO_DATE_RE: {literal: iso_date, flags: 32, calls: [fullmatch]}
+  _NUMERIC_DATE_RE: {literal: numeric_date, flags: 32, calls: [fullmatch]}
+  _NAMED_DATE_RE: {literal: named_date, flags: 34, calls: [fullmatch]}
+inline_regex:
+  description_multiplier: {flags: 32, call: search}
+month_numbers:
+  JAN: 1
+  FEB: 2
+  MAR: 3
+  APR: 4
+  MAY: 5
+  JUN: 6
+  JUL: 7
+  AUG: 8
+  SEP: 9
+  OCT: 10
+  NOV: 11
+  DEC: 12
+
+literal_grammars:
+  amount_full: '(?:RM\s*|MYR\s*|\$\s*)?\d+(?:,\d{3})*\.\d{2}'
+  amount_find: '(?:RM\s*|MYR\s*|\$\s*)?\d+(?:,\d{3})*\.\d{2}'
+  quantity_full: '\d+(?:\.\d+)?'
+  multiplier_full: '[xX×]'
+  date_anchor: '^\s*(?:DATE|PURCHASE\s+DATE|TRANSACTION\s+DATE)\b\s*[:#-]?\s*(?P<body>.*?)\s*$'
+  total_anchor: '^\s*(?:GRAND\s+TOTAL|TOTAL)\b\s*[:=]?\s*(?P<amount>(?:RM\s*|MYR\s*|\$\s*)?\d+(?:,\d{3})*\.\d{2})\s*$'
+  any_total_anchor: '^\s*(?:GRAND\s+TOTAL|TOTAL)\b'
+  non_item_anchor: '^\s*(?:DATE|PURCHASE\s+DATE|TRANSACTION\s+DATE|GRAND\s+TOTAL|TOTAL|SUB\s*TOTAL|TAX|CHANGE|CASH|TENDERED|BALANCE)\b'
+  financial_summary: '^\s*(?:DISCOUNT|ROUNDING|VOUCHER|SERVICE\s+CHARGE|SERVICE\s+TAX|GST|SST|PAYMENT\s+TOTAL|AMOUNT\s+PAID)\b\s*[:=]?\s*(?:RM\s*|MYR\s*|\$\s*)?\d+(?:,\d{3})*\.\d{2}\s*$'
+  column_header: '^\s*(?:(?:ITEM|DESCRIPTION|DESC|QTY|QUANTITY|UNIT\s+PRICE|PRICE|AMOUNT|LINE\s+TOTAL|TOTAL)(?:\s+|$))+\s*$'
+  footer_text: '^\s*(?:THANK\s+YOU|PLEASE\s+COME\s+AGAIN|RECEIPT\s+COPY)\s*[!.]*\s*$'
+  full_item: '^\s*(?P<description>.+?)\s+(?P<quantity>\d+(?:\.\d+)?)\s+[xX×]\s+(?P<unit_price>(?:RM\s*|MYR\s*|\$\s*)?\d+(?:,\d{3})*\.\d{2})\s+(?P<line_total>(?:RM\s*|MYR\s*|\$\s*)?\d+(?:,\d{3})*\.\d{2})\s*$'
+  partial_item: '^\s*(?P<description>.+?)\s+(?P<line_total>(?:RM\s*|MYR\s*|\$\s*)?\d+(?:,\d{3})*\.\d{2})\s*$'
+  ambiguous_multiplier: '^\s*(?P<description>.+?)\s+(?P<quantity>\d+(?:\.\d+)?)\s+[xX×]\s+(?P<body>.+?)\s*$'
+  unmarked_whole_item: '^\s*(?P<description>.+?)\s+(?P<quantity>\d+(?:\.\d+)?)\s+(?P<first_amount>(?:RM\s*|MYR\s*|\$\s*)?\d+(?:,\d{3})*\.\d{2})\s+(?P<second_amount>(?:RM\s*|MYR\s*|\$\s*)?\d+(?:,\d{3})*\.\d{2})\s*$'
+  iso_date: '\d{4}-\d{2}-\d{2}'
+  numeric_date: '(?P<first>\d{1,2})(?P<separator>[/-])(?P<second>\d{1,2})(?P=separator)(?P<year>\d{4})'
+  named_date: '(?P<day>\d{1,2})\s+(?P<month>JAN(?:UARY)?|FEB(?:RUARY)?|MAR(?:CH)?|APR(?:IL)?|MAY|JUN(?:E)?|JUL(?:Y)?|AUG(?:UST)?|SEP(?:TEMBER)?|OCT(?:OBER)?|NOV(?:EMBER)?|DEC(?:EMBER)?)\s+(?P<year>\d{4})'
+  description_multiplier: '(?:^|\s)[xX](?:\s|$)|×'
+  amount: '(?:RM\s*|MYR\s*|\$\s*)?\d+(?:,\d{3})*\.\d{2}'
 
 generic_exclusions:
   control_prefixes:

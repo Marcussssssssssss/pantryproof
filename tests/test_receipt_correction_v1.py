@@ -14,7 +14,7 @@ from pipeline.proposed.contracts import (
     CandidateSourceKind as Kind, FeatureSlot,
 )
 from pipeline.proposed.receipt_correction_v1 import (
-    PriceStatus, ReceiptMethodConfig, Recommendation, correct_receipt_v1,
+    PriceStatus, ReceiptMethodConfig, Recommendation, correct_receipt_v1, rebind_item_context,
 )
 from pipeline.proposed.receipt_resources_v1 import (
     MalaysianPriceBand, MalaysianPriceSnapshot, PriceBasis, PriceDiscrepancyRule,
@@ -389,3 +389,18 @@ def test_item_description_can_use_direct_same_row_evidence_without_a_lexicon():
     assert item.candidates[1].replacement_support == ("ROLE_BOUND_SOURCE",)
     assert item.candidates[1].provenance[0].spans[0].text == "MILK"
 
+
+def test_final_retailer_context_keeps_independent_evidence_and_removes_scoped_origin():
+    baseline = low_ocr(simple(store="TEST MRT", description="MLK"), "store", "description")
+    snapshot = resources(with_prices=True)
+    initial = correct_receipt_v1(baseline, resources=snapshot, region=REGION)
+    date_value = initial.preview.purchase_date.value
+    assert rebind_item_context(initial, snapshot, initial.preview.store_name.value, date_value) is initial
+    rebound = rebind_item_context(initial, snapshot, "OTHER RETAILER", date_value)
+    before = field(initial, Name.ITEM_DESCRIPTION).candidates[1]
+    after = field(rebound, Name.ITEM_DESCRIPTION).candidates[1]
+    assert before.candidate_id == after.candidate_id
+    assert {origin.reference for origin in before.provenance} == {"milk", "milk-term"}
+    assert {origin.reference for origin in after.provenance} == {"milk-term"}
+    assert after.replacement_support == (Kind.PANTRY_TERMINOLOGY.value,)
+    assert before.price.status is PriceStatus.PRICE_CONFLICT and after.price.status is PriceStatus.PRICE_UNAVAILABLE

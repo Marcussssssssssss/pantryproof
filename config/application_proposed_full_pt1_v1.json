@@ -1,0 +1,144 @@
+{
+  "scope": "APPLICATION_DEVELOPMENT_PROPOSED_PT1_V1",
+  "provenance": {
+    "point": "PT1",
+    "configuration_id": "full-pt1-conservative-v1",
+    "study_sha256": "ef90439b8b920c14a4fcaf88ae5ce24bd211db17c00e9da0394d05f24d1ccc13",
+    "model_sha256": "764c2722952f735447e719d6aa513472cafa05c27042ad795b3891adc81f6526",
+    "validation_selection_sha256": "19df3053999046d2a0b8af25a18701490c1dc598846be67b9151a4387a3a21bd",
+    "execution_sha256": "357b1c151971c78ca351e55ab10165577b4d25d2ef2bc40819036ea2ff0f04fb"
+  },
+  "receipt_method": {
+    "method_id": "PROPOSED_RECEIPT_V1",
+    "region": "W.P. Kuala Lumpur",
+    "resource_snapshot": {
+      "path": "resources/receipt_pricecatcher_kl_v1.json",
+      "length": 14994,
+      "sha256": "47f224c9a020cfa31f5692f3289f14e5080638ab777a2683900ca3beda18dda6"
+    },
+    "price_rule": {
+      "rule_id": "pricecatcher-kl-exact-band-v1",
+      "relative_tolerance": "0"
+    },
+    "correction_config": {
+      "candidate_limit": 4,
+      "confidence_floor": "0.50",
+      "proposal_limit": 24
+    },
+    "verification": {
+      "scorer": {
+        "membership_sha256": "9283404bb175df139d1e3b365a08bfd4a6899da03074e7d6edcf347cc7267259",
+        "training_examples_sha256": "a57b2e75a9f45fde3c037b94725b3c3a3485d7752f5c5bd9ab94242542a22a8a",
+        "configuration": {
+          "iterations": 800,
+          "learning_rate": 0.25,
+          "l2": 0.02
+        },
+        "weights": [
+          -0.38180936847582736,
+          0.004305213036313999,
+          0.0,
+          -0.0599399741389842,
+          -0.0599399741389842,
+          0.0,
+          0.1725108907615981,
+          0.0,
+          0.0,
+          -0.0599399741389842,
+          0.0,
+          0.0,
+          -0.0599399741389842,
+          -0.23245086490058234,
+          -0.0599399741389842
+        ]
+      },
+      "scorer_sha256": "9c503c6b7696107d65fae2fae6371f1084cf1dabb267b28a2d0c62a44d4bc5fc",
+      "calibration": {
+        "scorer_sha256": "9c503c6b7696107d65fae2fae6371f1084cf1dabb267b28a2d0c62a44d4bc5fc",
+        "validation_predictions_sha256": "57d88abc31a684e3a7b1c9e20195a4a3ae066167e6a81fbce825c3998946dd41",
+        "configuration": {
+          "iterations": 800,
+          "learning_rate": 0.5,
+          "l2": 0.01
+        },
+        "center": -0.910343677247536,
+        "scale": 0.4056499203635995,
+        "intercept": -0.2574174720656541,
+        "slope": 0.7549552755265122
+      },
+      "calibration_sha256": "fb91f0d5fc1850ea28330d584d76d939c9b58d05390bc9af6ce101fb32b871ba",
+      "field_settings": {
+        "STORE_NAME": {
+          "pantry_relevant": true,
+          "policy": {
+            "acceptance_threshold": 0.85,
+            "force_review": false,
+            "conflict_tolerance": 0.03
+          },
+          "replacement_margin": 0.1,
+          "unresolved_conflict": false
+        },
+        "PURCHASE_DATE": {
+          "pantry_relevant": true,
+          "policy": {
+            "acceptance_threshold": 0.85,
+            "force_review": false,
+            "conflict_tolerance": 0.03
+          },
+          "replacement_margin": 0.1,
+          "unresolved_conflict": false
+        },
+        "RECEIPT_TOTAL": {
+          "pantry_relevant": true,
+          "policy": {
+            "acceptance_threshold": 0.9,
+            "force_review": false,
+            "conflict_tolerance": 0.04
+          },
+          "replacement_margin": 0.15,
+          "unresolved_conflict": false
+        },
+        "ITEM_DESCRIPTION": {
+          "pantry_relevant": true,
+          "policy": {
+            "acceptance_threshold": 0.95,
+            "force_review": false,
+            "conflict_tolerance": 0.05
+          },
+          "replacement_margin": 0.2,
+          "unresolved_conflict": false
+        },
+        "QUANTITY": {
+          "pantry_relevant": true,
+          "policy": {
+            "acceptance_threshold": 0.95,
+            "force_review": false,
+            "conflict_tolerance": 0.05
+          },
+          "replacement_margin": 0.2,
+          "unresolved_conflict": false
+        },
+        "UNIT_PRICE": {
+          "pantry_relevant": true,
+          "policy": {
+            "acceptance_threshold": 0.9,
+            "force_review": false,
+            "conflict_tolerance": 0.04
+          },
+          "replacement_margin": 0.15,
+          "unresolved_conflict": false
+        },
+        "LINE_TOTAL": {
+          "pantry_relevant": true,
+          "policy": {
+            "acceptance_threshold": 0.9,
+            "force_review": false,
+            "conflict_tolerance": 0.04
+          },
+          "replacement_margin": 0.15,
+          "unresolved_conflict": false
+        }
+      }
+    }
+  }
+}

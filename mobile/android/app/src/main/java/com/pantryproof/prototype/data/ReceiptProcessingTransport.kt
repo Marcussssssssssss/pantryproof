@@ -35,6 +35,7 @@ internal sealed interface ReceiptProcessingDelivery {
 
     data class HttpRefusal(val status: Int) : ReceiptProcessingDelivery
     data object ProtocolFailure : ReceiptProcessingDelivery
+    data object CompanionTrustFailure : ReceiptProcessingDelivery
     data object ImageLimit : ReceiptProcessingDelivery
 
     data object NoEnvelope : ReceiptProcessingDelivery

@@ -373,7 +373,8 @@ def test_interruption_suppresses_late_output_but_leaves_worker_busy(monkeypatch,
             assert release.wait(10)
         return _envelope(request)
 
-    service = http.ReceiptHttpService(_TOKEN, processor=processor)
+    outcomes = []
+    service = http.ReceiptHttpService(_TOKEN, processor=processor, terminal_observer=outcomes.append)
     conn = _MemoryConnection(_head(image), image)
     handler = Thread(
         target=service.handle_connection, args=(conn,), kwargs={"port": http.DEFAULT_PORT}, daemon=True
@@ -404,6 +405,75 @@ def test_interruption_suppresses_late_output_but_leaves_worker_busy(monkeypatch,
 
     assert service._active.acquire(timeout=3)
     service._active.release()
+    terminal, = outcomes
+    assert terminal.cause is (http.ProcessingCause.DEADLINE_EXCEEDED if interruption == "deadline"
+                              else http.ProcessingCause.CANCELLED)
     assert bytes(conn.output) == before_worker_exit
     _response(_exchange(service, image), 200)
     assert len(contexts) == 2
+    assert len(outcomes) == 2 and outcomes[1].status == "SOURCE_EVIDENCE_INSUFFICIENT"
+    assert outcomes[1].cause is outcomes[1].failure_stage is None
+
+
+def test_only_accepted_requests_emit_a_terminal_outcome():
+    image = _png()
+    admissions, calls, outcomes = [], [], []
+
+    def admit(request):
+        if admissions:
+            return http.HTTPStatus.CONFLICT
+        admissions.append((request.request_id, request.image_id))
+
+    def fail(request, context):
+        calls.append(request.request_id)
+        raise RuntimeError("PRIVATE_ENGINE_DETAIL")
+
+    service = http.ReceiptHttpService(_TOKEN, processor=fail, request_admission=admit,
+                                      terminal_observer=outcomes.append)
+    _response(_exchange(service, image, change={b"Authorization": b"Bearer wrong"}), 401)
+    _response(_exchange(service, image, change={b"X-Request-Id": b"invalid id"}), 400)
+    assert admissions == calls == outcomes == []
+    _response(_exchange(service, image), 500)
+    _response(_exchange(service, image), 409)
+    assert admissions == [(_REQUEST_ID, _IMAGE_ID)] and calls == [_REQUEST_ID]
+    terminal, = outcomes
+    assert terminal == http.AdmittedReceiptOutcome(_REQUEST_ID, _IMAGE_ID, "PROCESSING_FAILED",
+                                                   http.ProcessingCause.PROCESSOR_FAILURE)
+    assert terminal.failure_stage.value == "PRE_RESOLUTION"
+
+
+def test_admitted_thread_start_failure_is_counted(monkeypatch):
+    def fail_to_start(_):
+        raise RuntimeError("PRIVATE_THREAD_ERROR")
+
+    monkeypatch.setattr(http.Thread, "start", fail_to_start)
+    outcomes = []
+    service = http.ReceiptHttpService(_TOKEN, processor=_reject_unexpected_call, terminal_observer=outcomes.append)
+    _response(_exchange(service, _png()), 500)
+    assert service.drain(0) and len(outcomes) == 1
+    assert outcomes[0].cause is http.ProcessingCause.PROCESSOR_FAILURE
+
+
+def test_mismatched_response_digest_retains_admitted_ids_and_cause():
+    source = {"type": "LOCAL_IMAGE", "provenance": {"sourceSystem": "generated", "sourceReference": "opaque",
+                                                    "contentSha256": "0" * 64}}
+    outcomes = []
+    service = http.ReceiptHttpService(_TOKEN, processor=lambda req, ctx: _envelope(req, source=source),
+                                      terminal_observer=outcomes.append)
+    _response(_exchange(service, _png()), 500)
+    terminal, = outcomes
+    assert (terminal.request_id, terminal.image_id) == (_REQUEST_ID, _IMAGE_ID)
+    assert terminal.cause is http.ProcessingCause.RESPONSE_SOURCE_BINDING_MISMATCH
+
+
+def test_terminal_observer_exception_does_not_repeat_or_change_the_result():
+    seen = []
+
+    def observer(outcome):
+        seen.append(outcome)
+        raise RuntimeError("PRIVATE_SINK_ERROR")
+
+    service = http.ReceiptHttpService(_TOKEN, processor=lambda req, ctx: _envelope(req), terminal_observer=observer)
+    _response(_exchange(service, _png()), 200)
+    terminal, = seen
+    assert terminal.status == "SOURCE_EVIDENCE_INSUFFICIENT" and terminal.cause is None

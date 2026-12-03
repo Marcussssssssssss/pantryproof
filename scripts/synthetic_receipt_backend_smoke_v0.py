@@ -231,19 +231,20 @@ def _offline_scope(root: Path):
 
 
 @contextmanager
-def _quiet():
-    """Discard third-party Python/native output; never persist transcripts."""
+def _quiet(*, keep_stderr=False):
+    """Keep third-party output off the result pipe."""
     sys.stdout.flush()
     sys.stderr.flush()
     with open(os.devnull, "w") as sink:
-        copies = [os.dup(fd) for fd in (1, 2)]
+        descriptors = (1,) if keep_stderr else (1, 2)
+        copies = [os.dup(fd) for fd in descriptors]
         try:
-            for fd in (1, 2):
+            for fd in descriptors:
                 os.dup2(sink.fileno(), fd)
-            with redirect_stdout(sink), redirect_stderr(sink):
+            with redirect_stdout(sink), redirect_stderr(sys.stderr if keep_stderr else sink):
                 yield
         finally:
-            for fd, copy in zip((1, 2), copies):
+            for fd, copy in zip(descriptors, copies):
                 os.dup2(copy, fd)
                 os.close(copy)
 

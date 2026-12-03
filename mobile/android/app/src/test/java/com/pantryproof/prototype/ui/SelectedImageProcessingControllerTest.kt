@@ -46,7 +46,7 @@ class SelectedImageProcessingControllerTest {
         val worker = Queue()
         val ui = Queue()
         val timerDelays = mutableListOf<Long>()
-        val session = T09ProcessingConfig.Session("http", "10.0.2.2", 8765, "a".repeat(64))
+        val session = T09ProcessingConfig.Session("http", T09ProcessingConfig.HOST, 8765, "a".repeat(64))
         var prepared = false
         val transport = T09HttpTransport(session, { 50L }, { prepared = true; byteArrayOf() })
         val controller = SelectedImageProcessingController(

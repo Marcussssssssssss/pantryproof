@@ -1,0 +1,100 @@
+{
+  "base_manifest_sha256": "08f59524a1e853ebce7c36eb016aa102de1c0d2be0fc9c3ad2e7c8de8592901f",
+  "reviewed_pins": [
+    {
+      "path": "scripts/receipt_a_session.py",
+      "length": 18094,
+      "sha256": "8cf96ad93fcebbde2167cd277659efb85c590cbb6b656ee5cf8ac8978f9b9091"
+    },
+    {
+      "path": "scripts/receipt_a_evaluation.py",
+      "length": 5156,
+      "sha256": "4808453896be8370ce46220e13afca09e52ab856ec4c21bc5c9c2825a99f0025"
+    },
+    {
+      "path": "scripts/prototype_integration.ps1",
+      "length": 10410,
+      "sha256": "dfce4ae7d4db6734bb706972a013fc87f59383b31c7297aabddb6353e1ccf235"
+    },
+    {
+      "path": "scripts/serve_local_ocr.py",
+      "length": 4247,
+      "sha256": "51395b4ad92540135f6dbcf32f4c2eb444156fcc9f95fa7df6de495c5d643745"
+    },
+    {
+      "path": "pipeline/subprocess_ocr_provider.py",
+      "length": 19250,
+      "sha256": "9974d038d4df6a3357064fa8c009201ae4fd8cb476205798e3962598a78cef6d"
+    },
+    {
+      "path": "scripts/synthetic_receipt_backend_smoke_v0.py",
+      "length": 30780,
+      "sha256": "c4a5d0c4dfde6edad63d728d4e68599de5741621385aca4b73dac0e162c28a34"
+    },
+    {
+      "path": "evaluation/reference_intake_v1.py",
+      "length": 2296,
+      "sha256": "1a1e20b4f5b02e39cafd9a10180530884115994532ffe2dfaca25b016814d285"
+    },
+    {
+      "path": "evaluation/research_alignment_v1.py",
+      "length": 10531,
+      "sha256": "d4ffc07fe26da00ca215b9b0bc44b15bfc00ebd14206453f2aa92a00fb0c93ab"
+    },
+    {
+      "path": "evaluation/research_comparison_v1.py",
+      "length": 22054,
+      "sha256": "1690e31ea8eacd91c7fbdebf40060235d1927a4e606513d9b3a42e4249e05960"
+    },
+    {
+      "path": "evaluation/research_metrics_v0.py",
+      "length": 19376,
+      "sha256": "c4e60b0c4730732db912b2ec3c3efae8edf1e8dce2657e0dc340622b8beb207b"
+    },
+    {
+      "path": "evaluation/research_runtime.py",
+      "length": 2005,
+      "sha256": "6e64ed9c41b55359477a16a548b8656be7867b590634562ef4e8828732f02a24"
+    },
+    {
+      "path": "scripts/research_unicode.py",
+      "length": 732,
+      "sha256": "efc547b44e9af65af525127baa50835382581a3e47d100b635c4f1f910f6e7ad"
+    },
+    {
+      "path": ".cache/research-python-3.14.4/python.exe",
+      "length": 106328,
+      "sha256": "7ca24f26d6e3f463419ee4f537ddd3acd312c38fe45e678cce08572f26a8bd1a"
+    },
+    {
+      "path": ".cache/research-python-3.14.4/python314.dll",
+      "length": 6767440,
+      "sha256": "a07f7d09c3121492bb066535c6d0811df5fbc2090cbca7031a97bb47ce1480c9"
+    },
+    {
+      "path": ".cache/research-python-3.14.4/python314.zip",
+      "length": 4116510,
+      "sha256": "310e5f6ce695f0ab95782a6c4824ac86d793f4f5a79837968a15b64266e484c2"
+    },
+    {
+      "path": ".cache/research-python-3.14.4/python314._pth",
+      "length": 80,
+      "sha256": "2ed7ccda80e9e28ab5877902a9a325586c8a7b7b3e6731d944565bee082e216c"
+    },
+    {
+      "path": ".cache/research-python-3.14.4/unicodedata.pyd",
+      "length": 758616,
+      "sha256": "58013696b4f08717aee2885aefa24031f4b18b3e62faa8125248cc3e0a86af2a"
+    },
+    {
+      "path": ".cache/research-python-3.14.4/vcruntime140.dll",
+      "length": 120400,
+      "sha256": "052ad6a20d375957e82aa6a3c441ea548d89be0981516ca7eb306e063d5027f4"
+    },
+    {
+      "path": ".cache/research-python-3.14.4/vcruntime140_1.dll",
+      "length": 49776,
+      "sha256": "6a99bc0128e0c7d6cbbf615fcc26909565e17d4ca3451b97f8987f9c6acbc6c8"
+    }
+  ]
+}

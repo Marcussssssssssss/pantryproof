@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 from threading import Event, Thread
 from time import monotonic, time
+from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
@@ -13,7 +14,9 @@ import pytest
 from pipeline import backend_local_image_receipt_v0 as backend
 from pipeline import gate_c_live_source_gate_v0 as gate
 from pipeline import native_local_image_dev_controls_v0 as controls
+from pipeline import native_local_image_executor_v0 as native
 from pipeline import real_receipt_http_service_v1 as http
+from pipeline.native_local_image_provider_v0 import NativeLocalImageProviderV0
 from pipeline.presentation_v1 import conformance as v1
 from pipeline.presentation_v1 import review_projection
 from pipeline.presentation_v1.review_conformance import (
@@ -100,11 +103,12 @@ def test_strict_review_lexical_failures(transform, code, path):
     _assert_result(transform(body), context, {"expectedResult": code, "expectedPath": path})
 
 
-def _composition(monkeypatch, manifest, payload, *, verified=False):
+def _composition(monkeypatch, manifest, payload, *, verified=False, recognize=None):
     _select_proposed(manifest, verified=verified)
     method = replace(bootstrap._load_proposed_method(manifest["receipt_method"]),
                      resources=synthetic_resources())
-    recognize = Mock(side_effect=_provider(payload))
+    if recognize is None:
+        recognize = Mock(side_effect=_provider(payload))
     runtime = backend.LocalImageRuntimeApprovalV0(recognize, backend.LOCAL_IMAGE_SOURCE_SYSTEM)
     monkeypatch.setattr(backend, "_APPROVED_PROTOTYPE_RUNTIME", runtime)
     monkeypatch.setattr(gate, "_APPROVED_GROCERY_POLICY_SHA256", gate.GROCERY_LIVE_GATE_V1.policy_sha256)
@@ -112,6 +116,47 @@ def _composition(monkeypatch, manifest, payload, *, verified=False):
         gate_policy=gate.GROCERY_LIVE_GATE_V1, runtime=runtime, proposed_method=method,
     )
     return backend.as_t09_receipt_processor_v0(coordinator), recognize
+
+
+def test_native_dll_initialization_exit_returns_typed_ocr_failure(approved_export, monkeypatch, capsys):
+    manifest, _ = approved_export
+    profile = SimpleNamespace(minimum_work_ns=1, teardown_reserve_ns=1_000_000)
+    host = object.__new__(controls.PrototypeLocalImageHostControlsV1)
+    monkeypatch.setattr(controls.PrototypeLocalImageHostControlsV1, "admits", lambda *_: True)
+    monkeypatch.setattr(native, "sys", SimpleNamespace(platform="win32"))
+    monkeypatch.setattr(native, "_PROTOTYPE_RUNTIME", (profile, host))
+    monkeypatch.setattr(native, "_QUARANTINED", None)
+    monkeypatch.setattr(native, "_profile_pins", lambda _: ())
+
+    def simulated_attempt(*args, **kwargs):
+        attempt = windows_attempt(*args, **kwargs)
+        attempt.dispatch = Mock(side_effect=native.HostError("no worker terminal frame"))
+
+        def observe_exit(*_, **__):
+            attempt.exit_code = 0xC0000142
+            attempt.peak_job_bytes = 421888
+            attempt.stopped = attempt.cleaned = True
+            return True
+
+        attempt.finish = observe_exit
+        return attempt
+
+    windows_attempt = native._WindowsAttempt
+    monkeypatch.setattr(native, "_WindowsAttempt", simulated_attempt)
+    provider = NativeLocalImageProviderV0(native.SupervisedNativeLocalImageExecutorV0(profile, host, prototype=True))
+    processor, _ = _composition(monkeypatch, manifest, None, recognize=provider)
+    service = http.ReceiptHttpService(TRANSPORT_TOKEN, processor=processor, review_enabled=True)
+    fields, body = _response(_exchange(service, _GENERATED_PNG, change={SCHEMA: b"receipt-review-v1"}), 200)
+    assert fields[b"Content-Type"] == b"application/json"
+    result = json.loads(body)
+    assert result["presentation"]["outcome"]["failure"] == {
+        "stage": "OCR", "code": "OCR_ENGINE_FAILURE", "retryable": True,
+    }
+    assert result["review"]["failure"] == {"stage": "PRE_RESOLUTION", "code": "OCR_ENGINE_FAILURE"}
+    assert result["review"]["ocrEvidence"] is None and result["review"]["fields"] == []
+    assert b"0xC0000142" not in body and b"no worker terminal frame" not in body
+    assert not provider.quarantined and native._QUARANTINED is None
+    assert "PROTOTYPE_OCR_DIAGNOSTIC NATIVE_ABNORMAL_EXIT peak_job_bytes=421888" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("mode", (

@@ -3,11 +3,13 @@ package com.pantryproof.prototype.data
 import com.pantryproof.prototype.contract.review.ReceiptReviewV1Decoder
 import com.pantryproof.prototype.contract.v1.PresentationConsumerMode
 import java.io.BufferedInputStream
-import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Proxy
 import java.net.Socket
 import java.net.SocketTimeoutException
+import java.security.MessageDigest
+import java.security.cert.CertificateException
+import java.security.cert.X509Certificate
 import java.util.Locale
 import java.util.concurrent.FutureTask
 import java.util.concurrent.LinkedBlockingQueue
@@ -15,8 +17,12 @@ import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
+import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLHandshakeException
+import javax.net.ssl.SSLSocket
+import javax.net.ssl.X509TrustManager
 
-/** One direct development HTTP connection per explicit Start. No redirects or replay. */
+/** One direct connection per explicit submission, over USB loopback or paired Wi-Fi. */
 internal class T09HttpTransport(
     private val session: T09ProcessingConfig.Session,
     private val nowMillis: () -> Long,
@@ -90,6 +96,8 @@ internal class T09HttpTransport(
             exchange(attempt)
         } catch (_: SocketTimeoutException) {
             ReceiptProcessingDelivery.TimedOut
+        } catch (_: SSLHandshakeException) {
+            ReceiptProcessingDelivery.CompanionTrustFailure
         } catch (_: ProtocolException) {
             ReceiptProcessingDelivery.ProtocolFailure
         } catch (_: Exception) {
@@ -132,14 +140,17 @@ internal class T09HttpTransport(
             }.toByteArray(Charsets.US_ASCII)
             try {
                 onPhase(attempt.request, Phase.UPLOADING)
-                openSocket().use { socket ->
+                (session.certificatePin?.let(::pinnedSocket) ?: openSocket()).use { socket ->
                     synchronized(lock) {
                         check(active === attempt)
                         attempt.socket = socket
                     }
                     requireCurrent(attempt)
-                    val address = InetAddress.getByAddress(byteArrayOf(10, 0, 2, 2))
-                    socket.connect(InetSocketAddress(address, session.port), remaining(attempt.deadline, CONNECT_MS))
+                    socket.connect(InetSocketAddress(session.address(), session.port), remaining(attempt.deadline, CONNECT_MS))
+                    if (socket is SSLSocket) {
+                        socket.soTimeout = remaining(attempt.deadline, CONNECT_MS)
+                        socket.startHandshake()
+                    }
                     requireCurrent(attempt)
                     socket.getOutputStream().apply {
                         write(headers)
@@ -156,6 +167,28 @@ internal class T09HttpTransport(
             }
         } finally {
             png.fill(0)
+        }
+    }
+
+    private fun pinnedSocket(pin: String): SSLSocket {
+        val expected = pin.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+        val trust = object : X509TrustManager {
+            override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
+
+            override fun checkClientTrusted(chain: Array<out X509Certificate>, authType: String) {
+                throw CertificateException("Client trust is unsupported")
+            }
+
+            override fun checkServerTrusted(chain: Array<out X509Certificate>, authType: String) {
+                val leaf = chain.firstOrNull() ?: throw CertificateException("Missing companion certificate")
+                leaf.checkValidity()
+                val actual = MessageDigest.getInstance("SHA-256").digest(leaf.encoded)
+                if (!MessageDigest.isEqual(expected, actual)) throw CertificateException("Companion certificate changed")
+            }
+        }
+        val context = SSLContext.getInstance("TLS").apply { init(null, arrayOf(trust), null) }
+        return (context.socketFactory.createSocket() as SSLSocket).apply {
+            enabledProtocols = supportedProtocols.filter { it == "TLSv1.2" || it == "TLSv1.3" }.toTypedArray()
         }
     }
 

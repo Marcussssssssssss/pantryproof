@@ -433,3 +433,42 @@ def test_t09_disconnect_maps_cancellation_and_discards_late_recognition(configur
     finally:
         service.stop()
         handler.join(3)
+
+
+@pytest.mark.parametrize(("code", "status", "cause"), (
+    ("PROCESSOR_UNAVAILABLE", 503, "PROCESSOR_UNAVAILABLE"),
+    ("OCR_SOURCE_BINDING_MISMATCH", 500, "OCR_SOURCE_BINDING_MISMATCH"),
+    ("OCR_ENGINE_FAILURE", 200, "OCR_ENGINE_FAILURE"),
+    ("CANCELLED", None, "CANCELLED"),
+    ("DEADLINE_EXCEEDED", 504, "DEADLINE_EXCEEDED"),
+    ("INVALID_NATIVE_COMPLETION", 500, "INVALID_NATIVE_COMPLETION"),
+    ("NATIVE_TEARDOWN_UNCONFIRMED", 500, "NATIVE_TEARDOWN_UNCONFIRMED"),
+    ("NATIVE_EXECUTOR_BUSY", 500, "NATIVE_EXECUTOR_BUSY"),
+    ("PRIVATE_PROVIDER_TEXT", 200, "OCR_ENGINE_FAILURE"),
+    ("PROPOSED_METHOD_FAILURE", 200, "OCR_ENGINE_FAILURE"),
+    ("timeout exception", 504, "DEADLINE_EXCEEDED"),
+))
+def test_provider_failure_is_counted_once_without_retry(configure, memory_http, code, status, cause):
+    def refuse(*_):
+        if code == "timeout exception":
+            raise TimeoutError("PRIVATE_PROVIDER_DETAIL")
+        raise backend.LocalImageProcessingRefusal(code) from ValueError("PRIVATE_PROVIDER_DETAIL")
+
+    core, provider = configure(refuse)
+    attempts, outcomes = [], []
+    bridge = backend.as_t09_receipt_processor_v0(replace(core, attempt_observer=attempts.append))
+    service = http.ReceiptHttpService(http_fixtures._TOKEN, processor=bridge, terminal_observer=outcomes.append)
+    conn = http_fixtures._exchange(service, _GENERATED_PNG)
+    if status is None:
+        assert not conn.output
+    else:
+        http_fixtures._response(conn, status)
+    attempt, = attempts
+    terminal, = outcomes
+    assert terminal.request_id == attempt.request_id == http_fixtures._REQUEST_ID
+    assert terminal.image_id == attempt.image_id == http_fixtures._IMAGE_ID
+    assert terminal.status == "PROCESSING_FAILED" and terminal.failure_stage.value == "PRE_RESOLUTION"
+    assert terminal.cause.value == cause
+    assert (attempt.refusal_code or attempt.failure.name) == cause
+    assert b"PRIVATE_PROVIDER" not in conn.output and "PRIVATE_PROVIDER" not in repr(terminal)
+    provider.assert_called_once()

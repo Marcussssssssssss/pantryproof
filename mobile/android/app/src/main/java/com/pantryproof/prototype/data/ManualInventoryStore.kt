@@ -95,7 +95,8 @@ internal class ManualInventoryStore(
             require(digestSyntax.matches(plan.identity) && digestSyntax.matches(plan.legacyIdentity))
             val manual = plan.history?.source == PurchaseSource.MANUAL
             val prefix = if (manual) ROW_PREFIX else "$LIVE_ROW_PREFIX${plan.identity}-"
-            require(plan.stock.isNotEmpty() && plan.stock.all {
+            require(plan.stock.isNotEmpty() || !manual && plan.history != null)
+            require(plan.stock.all {
                 it.quantity.signum() > 0 && (manual || it.unit != InventoryUnit.UNKNOWN)
             })
             require(plan.decisions.filter { it.second }.map { prefix + it.first } == plan.stock.map { it.id })
@@ -108,6 +109,8 @@ internal class ManualInventoryStore(
             try {
                 val history = plan.history?.let { record ->
                     require(record.confirmationId == plan.identity && record.evidenceFile == null && record.originalFile == null)
+                    require(record.rows.map { it.id to it.included } == plan.decisions &&
+                        record.fieldAudit == plan.fieldAudit && record.rowAudit == plan.rowAudit)
                     val evidenceFile = evidence?.let { stage("review", it, staged) }
                     val originalFile = if (plan.keepOriginal) stage("original", requireNotNull(original), staged) else null
                     syncDirectory()
@@ -295,8 +298,15 @@ internal class ManualInventoryStore(
         snapshot.history.forEach { record ->
             require(receipts.add(record.confirmationId) && record.confirmationId in snapshot.ledger)
             require(record.store.isNotBlank() && record.date.year in 1..9999 && validMoney(record.total))
-            require(record.rows.isNotEmpty() && record.rows.any(PurchasedRow::included) &&
-                record.rows.map(PurchasedRow::id).distinct().size == record.rows.size)
+            require(record.rows.isNotEmpty() && record.rows.map(PurchasedRow::id).distinct().size == record.rows.size)
+            if (record.rowAudit.isNotEmpty()) {
+                require(record.rowAudit.all { it.id.isNotBlank() } &&
+                    record.rowAudit.map(ReceiptRowAudit::id).distinct().size == record.rowAudit.size)
+                val retained = record.rowAudit.filter { it.action != ReceiptRowAudit.Action.REMOVED }
+                require(retained.map { it.id to it.includedInInventory } == record.rows.map { it.id to it.included })
+                require(record.rowAudit.filter { it.action == ReceiptRowAudit.Action.REMOVED }
+                    .all { it.includedInInventory == null })
+            }
             record.rows.forEach { row ->
                 require(row.id.isNotBlank() && row.description.isNotBlank() && row.quantity.signum() > 0 &&
                     row.quantity.scale() in 0..3 && validMoney(row.lineTotal))
@@ -310,7 +320,8 @@ internal class ManualInventoryStore(
                 })
             }
             if (record.source == PurchaseSource.MANUAL) {
-                require(record.evidenceFile == null && record.fieldAudit.isEmpty())
+                require(record.rows.any(PurchasedRow::included) && record.evidenceFile == null &&
+                    record.fieldAudit.isEmpty() && record.rowAudit.isEmpty())
             } else {
                 require(!record.arithmeticAcknowledged)
                 require(record.evidenceFile?.let { sidecar.matches(it) && it.endsWith(".review") && files.add(it) } == true)

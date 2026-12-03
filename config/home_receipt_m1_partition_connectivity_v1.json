@@ -1,0 +1,33 @@
+{
+  "policy_id": "HomeReceipt-M1-143-Transaction-Partition-Connectivity-v1",
+  "approval_reference": "MC-RESEARCH03-P001-PROVENANCE-ONLY-CONNECTIVITY-20261202-01",
+  "dataset_id": "HomeReceipt",
+  "dataset_tier": "TIER_A",
+  "dataset_version": "sha256:eda1cc71c075d5a8a4e526b9ddb522517c155467127af5eb66167f248464bda0",
+  "annotation_version": "MC-M1-GOLD-FINALIZATION-20261201-01",
+  "primary_cohort_id": "M1-143-cohort",
+  "provenance_only_groups": {
+    "CONTRIBUTOR": "P001",
+    "HOUSEHOLD": "H001"
+  },
+  "partition_atomic_relationship_kinds": [
+    "TRANSACTION",
+    "EXACT_DUPLICATE",
+    "NEAR_DUPLICATE",
+    "ALTERNATE_CAPTURE",
+    "RELATED_RECORD"
+  ],
+  "unclassified_relationship": "REJECT",
+  "partition_membership": {
+    "TRAINING": {"count": 86, "sha256": "747d3a6ee97f3fff5aedb364a24a6a0f7f42b45a36c8758742f4ad1c38950691"},
+    "VALIDATION": {"count": 29, "sha256": "b476e4b04e4b43923c08df612fcd06e85596281d69f528841c93551bfba1e92e"},
+    "HELD_OUT_TEST": {"count": 28, "sha256": "da41123f0c25d94d040d34254b0f33722093efa3b0fa91787c9800e79ac5ee37"}
+  },
+  "alignment_subset": {"count": 17, "sha256": "77d64b5c0d2f831eaad07434bb42dec995f548adc4d62cbebfb24449455e3e4e"},
+  "fitting_exclusions": {"count": 17, "sha256": "77d64b5c0d2f831eaad07434bb42dec995f548adc4d62cbebfb24449455e3e4e"},
+  "fitting_complement": {"count": 69, "sha256": "0905bc2f2225e4c6482ec9d13e580bd65836745c4b7a56b505cbcc9baa94ff1f"},
+  "frozen_transaction_assignments_sha256": "3bdede25898d50072a3a4a9a9b0172b79efc95afa18d23dfe35619a52cbc9933",
+  "ratified_relationship_dispositions_sha256": "4baa0a5607c2da4054902afdfe38abc16a609a6ce498ce79bc8dc4e73cc1b7a7",
+  "membership_hash_encoding": "UTF-8 compact JSON of sorted receipt identities, without a trailing newline",
+  "transaction_hash_encoding": "UTF-8 compact JSON array sorted by group_id, with each object containing group_id then sorted receipt_ids, without a trailing newline"
+}

@@ -1,0 +1,456 @@
+{
+  "schema": "pantryproof-offline-ocr-batch-sources-v1",
+  "scope": "Local Python import closure of the runner and conventional provider, including worker imports, plus pinned configuration references",
+  "files": [
+    {
+      "path": "config/offline_ocr_batch_runtime_v1.json",
+      "length": 1919,
+      "sha256": "7ce4b331c072346423a0592585487e842e25b10b2bc05640463f8ba4ffc2c503"
+    },
+    {
+      "path": "config/prototype_manifest.draft.json",
+      "length": 28896,
+      "sha256": "08f59524a1e853ebce7c36eb016aa102de1c0d2be0fc9c3ad2e7c8de8592901f"
+    },
+    {
+      "path": "evaluation/__init__.py",
+      "length": 7239,
+      "sha256": "2e0556fcc0132412656d354d8d7542fc4287ce0cd98f76166ecfa9ec902f4143"
+    },
+    {
+      "path": "evaluation/exclusion_ledger.py",
+      "length": 23517,
+      "sha256": "a189d6531b950148ab2c9e08866beea8a36e4faab4a472beabffcac1b8b18181"
+    },
+    {
+      "path": "evaluation/manifest_schema.py",
+      "length": 14937,
+      "sha256": "259004a2ef6b473b7678a63a8c246178d430ba08bd3ff7c251d0becb6c4494a7"
+    },
+    {
+      "path": "evaluation/manifest_validation.py",
+      "length": 9139,
+      "sha256": "e95aa69330f71120d76a939271dbbd6ace183140b82d1b13b3efe5651069fa06"
+    },
+    {
+      "path": "evaluation/prediction_adapters.py",
+      "length": 11562,
+      "sha256": "3600b31d272450ea9846942904c1c36c305bc115dd19f05e24da388889fe3734"
+    },
+    {
+      "path": "evaluation/prediction_schema.py",
+      "length": 15152,
+      "sha256": "97b2895d2d95c497a5762d69dbfc5a1a4af55945fab1557344d4677e33b584df"
+    },
+    {
+      "path": "evaluation/prediction_validation.py",
+      "length": 7780,
+      "sha256": "bd6b5370289cd1cc1b917c525f2f900510d69fdb2d9b76ce5341693ba165f76c"
+    },
+    {
+      "path": "evaluation/receipt_join_schema.py",
+      "length": 27291,
+      "sha256": "36bd95f716ad4bad8ae699a86795c190b37c82054b9a75f1f9ac127885178364"
+    },
+    {
+      "path": "evaluation/receipt_join_validation.py",
+      "length": 22366,
+      "sha256": "67c43194593cdd70d8e6f4119ba4546e1615e8c8d05a07c9b4fdaf462e034d85"
+    },
+    {
+      "path": "evaluation/reference_schema.py",
+      "length": 18057,
+      "sha256": "d2d8dede7b7f7a0f60192859b465053ea858153f1a9b067823d041304305d09b"
+    },
+    {
+      "path": "evaluation/reference_validation.py",
+      "length": 10667,
+      "sha256": "b24929347efffe03860411d4a32aec4818770dca4cd90be118f31c3d6bac30c9"
+    },
+    {
+      "path": "evaluation/research_policy_v0.py",
+      "length": 16721,
+      "sha256": "241c2b27142e9ecc721f3e5f049eeefc10c1cb545197dd5d0047bc3d097a7175"
+    },
+    {
+      "path": "evaluation/research_runner_v0.py",
+      "length": 18814,
+      "sha256": "ca8458e7a8cd794d0e7b0968806083c007422e41f1bb5e1e6a32b855048f93b1"
+    },
+    {
+      "path": "evaluation/row_alignment_schema.py",
+      "length": 13521,
+      "sha256": "06ed5b1a6a67a68a236082cadb88d8612949fd1ef4733c70b558fe3c54be9729"
+    },
+    {
+      "path": "evaluation/row_alignment_validation.py",
+      "length": 12614,
+      "sha256": "8885739ca90d448d6e49bd4f62a7e01c1a1c39d27eeb5d83981bc32bedc2a2fa"
+    },
+    {
+      "path": "pipeline/__init__.py",
+      "length": 46,
+      "sha256": "658b18771cf8e7244eb4b80ee6a798fa3239b809b3629b7c0bea0a8f5a53a4c7"
+    },
+    {
+      "path": "pipeline/backend_local_image_receipt_v0.py",
+      "length": 22102,
+      "sha256": "0cc897438844298b2ee9801a9744c02253bc5fca6ecc38bd39a88ac579243d0d"
+    },
+    {
+      "path": "pipeline/backend_synthetic_coordinator_v0.py",
+      "length": 17685,
+      "sha256": "83c05f7ddb6c9092c778b732c0ce6586b126b415c3beced895bfd1ef2185e5b6"
+    },
+    {
+      "path": "pipeline/baseline_b1.py",
+      "length": 26784,
+      "sha256": "2a2fbd017a132452cc9e5f5112d5bfbba70f678d64392b4642572ad275cad1db"
+    },
+    {
+      "path": "pipeline/baseline_b3.py",
+      "length": 83925,
+      "sha256": "f417ca5158af5fcb0a0f5757a01e75b708f59a07bc358d93a7eb7ef04c4abb4e"
+    },
+    {
+      "path": "pipeline/contracts.py",
+      "length": 19946,
+      "sha256": "efc2f5f3ae386dda91278aef3ad5998d2d4e285ecae3efebbc28df1f870265ca"
+    },
+    {
+      "path": "pipeline/gate_c_live_source_gate_v0.py",
+      "length": 13794,
+      "sha256": "8c54eb65dc85712b0ea2eb1a2ca86e5dcc9d815cc9dc125e0e840ba2a3976fa1"
+    },
+    {
+      "path": "pipeline/gate_c_source_gate_v0.py",
+      "length": 12608,
+      "sha256": "ec1fdfcb0b6d505ed18d7b75055175d3ccc0c518c0dcdef063f30376b630425a"
+    },
+    {
+      "path": "pipeline/layout_b2.py",
+      "length": 51669,
+      "sha256": "31eee8c4505e537532c424c958b2a35887a6ee7de615ba963dac3023e23363a2"
+    },
+    {
+      "path": "pipeline/native_local_image_provider_v0.py",
+      "length": 10948,
+      "sha256": "da07429ccd455306d66f51ea1fb9974e878cb0c7e09638a0aa97c5d4258ba743"
+    },
+    {
+      "path": "pipeline/ocr_adapter.py",
+      "length": 9589,
+      "sha256": "596c9f7166a0ff4e86fe1f110914e2cd005d452293ff5c0c8c6dae36a1d65867"
+    },
+    {
+      "path": "pipeline/operational_receipt_method_v1.py",
+      "length": 4079,
+      "sha256": "623d32f1baa72d28b410093dab5ee286d8201bd569f21e4d7e20f4578e8b8cf4"
+    },
+    {
+      "path": "pipeline/presentation_v1/__init__.py",
+      "length": 1098,
+      "sha256": "806c8a83ed990c4a7551124a28900fda67488bf2a3ea5290bb68d18c77bc5eda"
+    },
+    {
+      "path": "pipeline/presentation_v1/b2_synthetic_projection_v0.py",
+      "length": 22986,
+      "sha256": "d0ce952b5c5a4dc198f7511cba0f124db9f318d77af962f0ca40c90b08e2b3e2"
+    },
+    {
+      "path": "pipeline/presentation_v1/conformance.py",
+      "length": 47617,
+      "sha256": "65b21015a16a795092eece4c0b56b6c8550e01109349eae53da138970ea89103"
+    },
+    {
+      "path": "pipeline/presentation_v1/local_image_projection_v0.py",
+      "length": 17369,
+      "sha256": "625f69012d9325ae3f990c11cc739a5b2251d10f7a46737d93c5895a6b920343"
+    },
+    {
+      "path": "pipeline/presentation_v1/review_conformance.py",
+      "length": 30639,
+      "sha256": "6de4a0537131130d028095690cf7dd46fb787adbded5f0ff6743e085e0ee29ae"
+    },
+    {
+      "path": "pipeline/presentation_v1/review_projection.py",
+      "length": 14458,
+      "sha256": "a54a9d7723b629d57d35a1bc4d460d2915b284a0ddc3a63fdd2650f81982dbb4"
+    },
+    {
+      "path": "pipeline/presentation_v1/synthetic_failure_projection_v0.py",
+      "length": 16894,
+      "sha256": "47d7a17ad8e1ac6f03fded6ac7558d3f7a332a5439cd6beb57e2e031c579c9b4"
+    },
+    {
+      "path": "pipeline/proposed/__init__.py",
+      "length": 2035,
+      "sha256": "1611f6f7cb89cb09296a07256ef15275d4dd5b7319dc3399de4eb3b7f2f37695"
+    },
+    {
+      "path": "pipeline/proposed/adapter.py",
+      "length": 14186,
+      "sha256": "331b761b350b4bb95b5df684cba4a7c0df932867baccb9acc242feb393d9a449"
+    },
+    {
+      "path": "pipeline/proposed/backend_observational_path.py",
+      "length": 8032,
+      "sha256": "de1549fdccb4e0ef31b9b55a83237064b600ddd5963fe3432954ad196a801267"
+    },
+    {
+      "path": "pipeline/proposed/bounded_numeric_ingress_v1.py",
+      "length": 15702,
+      "sha256": "75546c70a62844184b065c33fb5edb81f11f8389821be4243e5c3c70fff8b0ac"
+    },
+    {
+      "path": "pipeline/proposed/candidate_deduplication.py",
+      "length": 18025,
+      "sha256": "f11ba6e07de006f4a96f5bb8319162e6562fa6ca915c28c7be5683d0d9ad9ae6"
+    },
+    {
+      "path": "pipeline/proposed/candidate_finalization.py",
+      "length": 27629,
+      "sha256": "ec828fe8f9112db05af227f15420558cd75616fd26d700f6b6784c36685bc6f6"
+    },
+    {
+      "path": "pipeline/proposed/candidate_generation.py",
+      "length": 29717,
+      "sha256": "433fab2091d3222695306c8e2692ca8a5846d279e2cc9562a82f18951992e36d"
+    },
+    {
+      "path": "pipeline/proposed/candidate_identity.py",
+      "length": 31845,
+      "sha256": "9acd59adfc76afbf59065b366e2d5992326b999ca19b5baad1f8f2362457b3ea"
+    },
+    {
+      "path": "pipeline/proposed/candidate_limiting.py",
+      "length": 27250,
+      "sha256": "aef15dd07a5bf8b5ad44b2158bcee7cf3ddc031d7c93cb2a0eef49c5c36d0a87"
+    },
+    {
+      "path": "pipeline/proposed/candidate_provenance.py",
+      "length": 43809,
+      "sha256": "21324dc39eea5341fe726c0c9f79b920615ed7c2e03e6170b643364c1a5398fa"
+    },
+    {
+      "path": "pipeline/proposed/candidate_ranking.py",
+      "length": 57762,
+      "sha256": "e8d0d3d21548242f0c4f5aadf668ad7b411f123316c6612ab07784f169cc1486"
+    },
+    {
+      "path": "pipeline/proposed/contracts.py",
+      "length": 43147,
+      "sha256": "a6439e82cece7a25c67ac52cca2c0d42e3b6eeadf4424ecddb62eaac8fcb40e9"
+    },
+    {
+      "path": "pipeline/proposed/feature_construction.py",
+      "length": 35996,
+      "sha256": "813361401e4dbddc597a36d16727da10f77ef9671beaca88a798aa0820f8f462"
+    },
+    {
+      "path": "pipeline/proposed/feature_construction_replay_meter_v1.py",
+      "length": 19136,
+      "sha256": "9b9df45c1e03747dd5e542b7bd222b9bb4d4374d2cf038876e09c2473dbeb7f6"
+    },
+    {
+      "path": "pipeline/proposed/feature_readiness.py",
+      "length": 34162,
+      "sha256": "c2babde10eca0ceb2362a604c01dadf9ee0a9b8cc6d6f01ed4a1d2571657ebbf"
+    },
+    {
+      "path": "pipeline/proposed/feature_readiness_replay_meter_v1.py",
+      "length": 19268,
+      "sha256": "80eb6e99ac0775ba4966016f24403b91ac548e161e09a60d008cbe6cc4a83b92"
+    },
+    {
+      "path": "pipeline/proposed/finalization_replay_meter_v1.py",
+      "length": 18349,
+      "sha256": "f6e99476ead03103423336c6b0f567966f9d39ceecf9e21a4e04bf439b833c4b"
+    },
+    {
+      "path": "pipeline/proposed/hard_constraint_context.py",
+      "length": 25096,
+      "sha256": "306277484bca3d7fc4fa2a710aa0bdb492646cb856852cfbf9e4d51833596a5f"
+    },
+    {
+      "path": "pipeline/proposed/hard_constraint_context_replay_meter_v1.py",
+      "length": 25259,
+      "sha256": "46d3ea3739960078fb20872d9c9e96565e4001b2c8ed180a07f36fe201126fc7"
+    },
+    {
+      "path": "pipeline/proposed/hard_constraint_contracts_v2.py",
+      "length": 61750,
+      "sha256": "2bbcf6b88550b7f5f4815c7581da22a64fcd8f3fd78ff016663fb2858360d456"
+    },
+    {
+      "path": "pipeline/proposed/hard_constraint_operand_replay_meter_v1.py",
+      "length": 20685,
+      "sha256": "dead1d7996abbf0c277a3e86039b4d066d7fd52185d28c3c27bae9ed6798d54e"
+    },
+    {
+      "path": "pipeline/proposed/hard_constraint_operands.py",
+      "length": 34584,
+      "sha256": "dea50f3bb7fcd5008efc047be9e3021adbc183dd2cce8c46516a9d50d8ee4b69"
+    },
+    {
+      "path": "pipeline/proposed/hard_constraint_v2_replay_meter_v1.py",
+      "length": 20275,
+      "sha256": "82dadad860e2efff0b09fbb618dae83fde329b48dc0def7d3dcd1ec7cf4b542a"
+    },
+    {
+      "path": "pipeline/proposed/hard_constraint_v2_serialization_meter_v1.py",
+      "length": 22826,
+      "sha256": "70252f3a44da063a95706d0eb0b08bbc0ad83bc5373a86b26f86b8c80d2d1460"
+    },
+    {
+      "path": "pipeline/proposed/identity_replay_meter_v1.py",
+      "length": 19962,
+      "sha256": "6583c21dcc1f6402d2f148a4644435dd8f81946514b24b76c6ac08d4eeae9bcd"
+    },
+    {
+      "path": "pipeline/proposed/limiting_replay_meter_v1.py",
+      "length": 14010,
+      "sha256": "2e57cb4d71fb10ae0b81f7bb8783a7381db1e516bc0c3f3ce169c8cfd42d63d0"
+    },
+    {
+      "path": "pipeline/proposed/native_confidence_recipe_v1.py",
+      "length": 28653,
+      "sha256": "a5e9d3d9aec2718cb309d17e270f7875c1e4e15c77a604b5a931c37255a03c6b"
+    },
+    {
+      "path": "pipeline/proposed/owned_numeric_producer_v1.py",
+      "length": 41113,
+      "sha256": "1d34b2bb88e39400609c9a66103c3986d3b9761fe3d42c474d8a420ff1a79210"
+    },
+    {
+      "path": "pipeline/proposed/provenance_replay_meter_v1.py",
+      "length": 19377,
+      "sha256": "86a522b9f72ae61dde0309ec04463d984b71a6a4b5b9d5c266930553368946e8"
+    },
+    {
+      "path": "pipeline/proposed/purchase_date_calendar_validity.py",
+      "length": 16228,
+      "sha256": "389bd42e2e29a95bc26b3fad7987fed00f28c3d9cd23c02cb041709001243f09"
+    },
+    {
+      "path": "pipeline/proposed/purchase_date_constraint_stage.py",
+      "length": 5489,
+      "sha256": "d4102efc0d81abf3f29bcf721022e32a602ce39105057bce20299756418d3add"
+    },
+    {
+      "path": "pipeline/proposed/purchase_date_correction_v0.py",
+      "length": 11392,
+      "sha256": "dda47e4667b8072c07845dcbc9dba61a5c10890825ab2191066392331a991c57"
+    },
+    {
+      "path": "pipeline/proposed/purchase_date_recommendation_v0.py",
+      "length": 5944,
+      "sha256": "cc1dc3c69a5aeb85cf5604656e0509cf4a7d84993d6044b1b78e1c4430ac1f66"
+    },
+    {
+      "path": "pipeline/proposed/purchase_date_source_contracts_v1.py",
+      "length": 54179,
+      "sha256": "22854caab0d7edbe81d86e820f00087716897933b303810e896c183a2aecc44c"
+    },
+    {
+      "path": "pipeline/proposed/purchase_date_source_discovery_v1.py",
+      "length": 1165,
+      "sha256": "f812565680c6e45d00346ac4a95e64d88cd20296c92534a04bf43e8f22dd3e7e"
+    },
+    {
+      "path": "pipeline/proposed/purchase_date_whole_graph_admission_v1.py",
+      "length": 45992,
+      "sha256": "11c55c514964525cdeee5611553e1dd841755fce009bbbc6c8407f724bc82c0b"
+    },
+    {
+      "path": "pipeline/proposed/ranking_replay_meter_v1.py",
+      "length": 19920,
+      "sha256": "c9300e5c06ebe0533e5cde4211fe1caad3ab337c8928fdf5a66829d632b1c24f"
+    },
+    {
+      "path": "pipeline/proposed/receipt_context_v1.py",
+      "length": 10968,
+      "sha256": "58b028bc7948a788211fd83291ed772b5d5e2f3ee2dce0f4006edefdeb6f8f5c"
+    },
+    {
+      "path": "pipeline/proposed/receipt_correction_v1.py",
+      "length": 36824,
+      "sha256": "6140ed327b106753ffdc1b1547763dd146066c3b55d7f3d8082158a6a5d5d98a"
+    },
+    {
+      "path": "pipeline/proposed/receipt_research_v1.py",
+      "length": 11756,
+      "sha256": "fced63c8a09a08d770a0353d6f382cad6b92c62252867e1fe8426916225a3e37"
+    },
+    {
+      "path": "pipeline/proposed/receipt_resources_v1.py",
+      "length": 12976,
+      "sha256": "adb866865d7e7ea99645d39c7a77ab42136869371d2db73be1289666205a1616"
+    },
+    {
+      "path": "pipeline/proposed/scoring_codec_v2.py",
+      "length": 54497,
+      "sha256": "d7d69332941dc88bc3b1841d3418381a90cf5ec984d6e9907ca87523badb5407"
+    },
+    {
+      "path": "pipeline/proposed/scoring_contracts_v2.py",
+      "length": 40585,
+      "sha256": "dd5b5de4370d4f0880fc9038970cf96fddd51a0128e1d3c4a08d6297776f5ac6"
+    },
+    {
+      "path": "pipeline/proposed/scoring_core_v0.py",
+      "length": 5987,
+      "sha256": "96313a5b2594237b23e40e0b1d4df9c596fd04c222e8e7efcd1c4e5baf3cb9ef"
+    },
+    {
+      "path": "pipeline/proposed/scoring_input_preparation.py",
+      "length": 3653,
+      "sha256": "40e48566048e04ab04f949e05b109bf4aa9172ae7a4d948c9cd614e373be31a8"
+    },
+    {
+      "path": "pipeline/proposed/scoring_operation_assembly.py",
+      "length": 7421,
+      "sha256": "412b84d94e848fdd3b72f6b4321d665193d40f3543a7edc4cdcf1a6b191d4f39"
+    },
+    {
+      "path": "pipeline/proposed/suspicion.py",
+      "length": 27077,
+      "sha256": "ab28a3ce53ff9cefdb59efcbd1ddad5d162a447b577ade1b8fb6fe100071e882"
+    },
+    {
+      "path": "pipeline/proposed/trusted_theta_contracts_v1.py",
+      "length": 25433,
+      "sha256": "6f13d48c35aff78c9225238e315a76ae13982971a945abde6e354cdc059b35e9"
+    },
+    {
+      "path": "pipeline/real_receipt_http_service_v1.py",
+      "length": 26301,
+      "sha256": "372b417de328a7a03041371651dbde5b3c1b61f871ee0ff123b9aedec2cc96c1"
+    },
+    {
+      "path": "pipeline/subprocess_ocr_provider.py",
+      "length": 19250,
+      "sha256": "9974d038d4df6a3357064fa8c009201ae4fd8cb476205798e3962598a78cef6d"
+    },
+    {
+      "path": "requirements-app.txt",
+      "length": 1345,
+      "sha256": "010fa8086587d7a680497684200fbec7f9ac3bf80931001af2432c1aea2091d1"
+    },
+    {
+      "path": "scripts/ocr_smoke_test.py",
+      "length": 7533,
+      "sha256": "d3e61a8e45bda6a969a0005c4e66791d2c1ca8e42d0fde92b95df4d0476c9398"
+    },
+    {
+      "path": "scripts/offline_ocr_batch_v1.py",
+      "length": 18872,
+      "sha256": "36cf693b0ed204388ab56f68588459f3fe75bdcbbc8a35eb861ede2ccb9bb420"
+    },
+    {
+      "path": "scripts/synthetic_receipt_backend_smoke_v0.py",
+      "length": 30780,
+      "sha256": "c4a5d0c4dfde6edad63d728d4e68599de5741621385aca4b73dac0e162c28a34"
+    }
+  ]
+}

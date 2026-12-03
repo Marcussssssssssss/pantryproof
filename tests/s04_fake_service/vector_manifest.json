@@ -1,0 +1,295 @@
+{
+  "revision": "S04 Draft 02",
+  "contractSha256": "2C0E5356F1E5ADF78C88D9186E8D0BE65FDD24E3C81AA582BCF46BC9CCA7D2DF",
+  "matrixSha256": "CE0CE2BD599EC6AD1949DCF3A1FB10717B2F4757B1C4BB8DF9D36FDA05225515",
+  "canonicalFixtureManifestSha256": "4B1BCD3445D82852C7F4C3BEB5F0E07F39853497E92713B81A063DCDF5350EE9",
+  "fixtures": {
+    "F01": {
+      "path": "fixtures/01-complete-extracted-receipt.json",
+      "offset": 150,
+      "length": 6093,
+      "sha256": "2FB388F98FAECA3398CE1243C6EF6583541B789BFE11528A997462EA09D983A3",
+      "requestId": "request-synthetic-complete-001",
+      "imageId": "image-synthetic-complete-001",
+      "expectation": "ACCEPT",
+      "outcome": "RESULT_AVAILABLE"
+    },
+    "F05": {
+      "path": "fixtures/05-decimal-weighted-quantity.json",
+      "offset": 149,
+      "length": 4125,
+      "sha256": "A4AF8C33C8BBCA448A657AFB9658A90129A05BC9E2741A0CF9F3538E41FB4C84",
+      "requestId": "request-synthetic-weighted-001",
+      "imageId": "image-synthetic-weighted-001",
+      "expectation": "ACCEPT",
+      "outcome": "RESULT_AVAILABLE"
+    },
+    "F06": {
+      "path": "fixtures/06-processing-unavailable.json",
+      "offset": 146,
+      "length": 742,
+      "sha256": "70F72BD67E1B8AE50034D184BD56D36AC2BFF0C3E8C7342F14595A328DB83699",
+      "requestId": "request-synthetic-unavailable-001",
+      "imageId": "image-synthetic-unavailable-001",
+      "expectation": "ACCEPT",
+      "outcome": "PROCESSING_UNAVAILABLE"
+    },
+    "F07": {
+      "path": "fixtures/07-processing-failure.json",
+      "offset": 142,
+      "length": 780,
+      "sha256": "AEEFC4DF16EA7B96C26329F506AB9E5BC1FD14AC49AB8927089DDAA16BB61C3D",
+      "requestId": "request-synthetic-failure-001",
+      "imageId": "image-synthetic-failure-001",
+      "expectation": "ACCEPT",
+      "outcome": "PROCESSING_FAILED"
+    },
+    "F09": {
+      "path": "fixtures/09-malformed-status-value.json",
+      "offset": 184,
+      "length": 4144,
+      "sha256": "8A65A424446BAC32CEA11458A83519047E4E5D4C7FA0D2DFFF310BCAECBFA97C",
+      "requestId": "request-synthetic-malformed-001",
+      "imageId": "image-synthetic-malformed-001",
+      "expectation": "REJECT_CONTRADICTORY_FIELD_STATE",
+      "outcome": "RESULT_AVAILABLE"
+    },
+    "F15": {
+      "path": "fixtures/15-result-available-extraction-failed.json",
+      "offset": 185,
+      "length": 2235,
+      "sha256": "991FB09D62EFCCA3877503481682E0FEEF8A6AC648B22C8CA5A2DC1A1FB44951",
+      "requestId": "request-extraction-failed-001",
+      "imageId": "image-extraction-failed-001",
+      "expectation": "ACCEPT",
+      "outcome": "RESULT_AVAILABLE"
+    },
+    "F16": {
+      "path": "fixtures/16-source-evidence-insufficient.json",
+      "offset": 179,
+      "length": 946,
+      "sha256": "3DCAFACCF3548370DB38A62CDF2E35AF030695C0B8BE7C65372D5E626F829C28",
+      "requestId": "request-insufficient-completed-001",
+      "imageId": "image-insufficient-completed-001",
+      "expectation": "ACCEPT",
+      "outcome": "SOURCE_EVIDENCE_INSUFFICIENT"
+    }
+  },
+  "vectors": {
+    "B01": {
+      "tier": "initial",
+      "lane": "Local fake + isolated UI",
+      "fixtureIds": [],
+      "pythonScope": "external_or_future_instrumentation",
+      "execution": "not_run"
+    },
+    "B02": {
+      "tier": "initial",
+      "lane": "Local fake",
+      "fixtureIds": [],
+      "pythonScope": "external_or_future_instrumentation",
+      "execution": "not_run"
+    },
+    "B03": {
+      "tier": "initial",
+      "lane": "HTTP or local fault",
+      "fixtureIds": [],
+      "pythonScope": "external_or_future_instrumentation",
+      "execution": "not_run"
+    },
+    "B04": {
+      "tier": "expanded",
+      "lane": "Local fake",
+      "fixtureIds": [],
+      "pythonScope": "external_or_future_instrumentation",
+      "execution": "not_run"
+    },
+    "B05": {
+      "tier": "initial",
+      "lane": "HTTP + local fake",
+      "fixtureIds": [],
+      "pythonScope": "bodyless_unavailable",
+      "execution": "not_run"
+    },
+    "B06": {
+      "tier": "initial",
+      "lane": "HTTP",
+      "fixtureIds": [],
+      "pythonScope": "admitted_disconnect",
+      "execution": "not_run"
+    },
+    "B07": {
+      "tier": "initial",
+      "lane": "HTTP",
+      "fixtureIds": [],
+      "pythonScope": "request_validation",
+      "execution": "not_run"
+    },
+    "B08": {
+      "tier": "initial",
+      "lane": "Local + HTTP negative",
+      "fixtureIds": [
+        "F01"
+      ],
+      "pythonScope": "fixture_profile",
+      "execution": "not_run"
+    },
+    "B09": {
+      "tier": "initial",
+      "lane": "HTTP",
+      "fixtureIds": [],
+      "pythonScope": "external_or_future_instrumentation",
+      "execution": "not_run"
+    },
+    "B10": {
+      "tier": "initial",
+      "lane": "HTTP / local V1 negative",
+      "fixtureIds": [
+        "F01"
+      ],
+      "pythonScope": "independent_context",
+      "execution": "not_run"
+    },
+    "B11": {
+      "tier": "initial",
+      "lane": "Local fake",
+      "fixtureIds": [],
+      "pythonScope": "external_or_future_instrumentation",
+      "execution": "not_run"
+    },
+    "B12A": {
+      "tier": "initial",
+      "lane": "Local fake",
+      "fixtureIds": [],
+      "pythonScope": "external_or_future_instrumentation",
+      "execution": "not_run"
+    },
+    "B12B": {
+      "tier": "initial",
+      "lane": "HTTP",
+      "fixtureIds": [],
+      "pythonScope": "partial_ingress",
+      "execution": "not_run"
+    },
+    "B12C": {
+      "tier": "initial",
+      "lane": "HTTP",
+      "fixtureIds": [],
+      "pythonScope": "admitted_hold",
+      "execution": "not_run"
+    },
+    "B12D": {
+      "tier": "initial",
+      "lane": "Local fake",
+      "fixtureIds": [
+        "F01"
+      ],
+      "pythonScope": "external_or_future_instrumentation",
+      "execution": "not_run"
+    },
+    "B13A": {
+      "tier": "initial",
+      "lane": "Local fake",
+      "fixtureIds": [],
+      "pythonScope": "external_or_future_instrumentation",
+      "execution": "not_run"
+    },
+    "B13B": {
+      "tier": "initial",
+      "lane": "HTTP",
+      "fixtureIds": [],
+      "pythonScope": "atomic_duplicate",
+      "execution": "not_run"
+    },
+    "B14": {
+      "tier": "expanded",
+      "lane": "HTTP",
+      "fixtureIds": [
+        "F09"
+      ],
+      "pythonScope": "explicit_f09",
+      "execution": "not_run"
+    },
+    "B15": {
+      "tier": "initial",
+      "lane": "HTTP",
+      "fixtureIds": [
+        "F05"
+      ],
+      "pythonScope": "exact_weighted_fixture",
+      "execution": "not_run"
+    },
+    "B16A": {
+      "tier": "initial",
+      "lane": "HTTP",
+      "fixtureIds": [
+        "F16",
+        "F07",
+        "F06"
+      ],
+      "pythonScope": "exact_typed_outcomes",
+      "execution": "not_run"
+    },
+    "B16B": {
+      "tier": "initial",
+      "lane": "HTTP",
+      "fixtureIds": [
+        "F01",
+        "F15"
+      ],
+      "pythonScope": "exact_available_outcomes",
+      "execution": "not_run"
+    },
+    "B17": {
+      "tier": "expanded",
+      "lane": "HTTP",
+      "fixtureIds": [],
+      "pythonScope": "explicit_failure",
+      "execution": "not_run"
+    },
+    "B18": {
+      "tier": "initial",
+      "lane": "Instrumented + local fake",
+      "fixtureIds": [],
+      "pythonScope": "external_or_future_instrumentation",
+      "execution": "not_run"
+    },
+    "B19": {
+      "tier": "initial",
+      "lane": "Local fake",
+      "fixtureIds": [
+        "F01"
+      ],
+      "pythonScope": "external_or_future_instrumentation",
+      "execution": "not_run"
+    },
+    "B20": {
+      "tier": "initial",
+      "lane": "HTTP + isolated build inspection",
+      "fixtureIds": [],
+      "pythonScope": "loopback_and_generated_scope",
+      "execution": "not_run"
+    },
+    "B21": {
+      "tier": "initial",
+      "lane": "HTTP + private audit",
+      "fixtureIds": [],
+      "pythonScope": "expiry_and_cleanup",
+      "execution": "not_run"
+    },
+    "C01": {
+      "tier": "deferred",
+      "lane": "Later C/D",
+      "fixtureIds": [],
+      "pythonScope": "external_or_future_instrumentation",
+      "execution": "not_run"
+    },
+    "D01V": {
+      "tier": "deferred",
+      "lane": "Later C/D",
+      "fixtureIds": [],
+      "pythonScope": "external_or_future_instrumentation",
+      "execution": "not_run"
+    }
+  }
+}

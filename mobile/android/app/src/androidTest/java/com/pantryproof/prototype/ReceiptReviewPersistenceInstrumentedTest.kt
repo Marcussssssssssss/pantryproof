@@ -30,6 +30,7 @@ import com.pantryproof.prototype.data.ReceiptConfirmation
 import com.pantryproof.prototype.data.ReceiptPresentationUiResult
 import com.pantryproof.prototype.data.ReceiptProcessingLifecycle
 import com.pantryproof.prototype.data.ReceiptProcessingRequest
+import com.pantryproof.prototype.data.ReceiptRowAudit
 import com.pantryproof.prototype.data.receiptHistoryMonths
 import com.pantryproof.prototype.image.CropEdge
 import com.pantryproof.prototype.image.PreparedReceiptImage
@@ -53,6 +54,64 @@ class ReceiptReviewPersistenceInstrumentedTest {
     private val instrumentation get() = InstrumentationRegistry.getInstrumentation()
     private val context get() = instrumentation.targetContext
     private val today = LocalDate.of(2026, 11, 28)
+
+    @Test fun rowCorrectionsPreserveEvidenceAndSeparateReceiptFromInventory() {
+        val directory = Files.createTempDirectory(context.cacheDir.toPath(), "receipt-row-review-")
+        try {
+            val path = directory.resolve("manual-inventory.json")
+            val store = ManualInventoryStore(path)
+            val state = PantryUiState(MockReceiptPresentationSource(), store, today = { today })
+            val (draft, evidence) = fixture("13-exact-weighted-quantity", liveDouble = true)
+            val extracted = draft.items.single()
+            assertTrue(draft.remove(extracted))
+            assertEquals(listOf(extracted), draft.removed)
+            assertTrue(draft.restore(extracted))
+            assertEquals(listOf(extracted), draft.items)
+            assertTrue(draft.remove(extracted))
+            assertTrue(draft.bulkOffer(today).offers.none { offer -> extracted.allFields.any { it.original.id == offer.fieldId } })
+
+            val invalid = draft.addPurchasedItem("Bananas", "0", "", "4.00", today)
+            assertTrue(invalid is LiveReceiptReviewDraft.AddedItem.Invalid)
+            assertTrue(draft.items.isEmpty())
+            val bananas = (draft.addPurchasedItem("Bananas", "2", "", "4.00", today)
+                as LiveReceiptReviewDraft.AddedItem.Ready).item
+            val soap = (draft.addPurchasedItem("Dish soap", "1", "3.50", "3.50", today)
+                as LiveReceiptReviewDraft.AddedItem.Ready).item
+            assertFalse(soap.selected)
+            assertTrue(bananas.description.edit("Ripe bananas", today))
+            assertTrue(draft.receiptTotal.edit("7.50", today))
+
+            val receiptOnly = approved(draft, ReceiptConfirmationMode.INVENTORY_AND_RECEIPT)
+            assertTrue(receiptOnly.stock.isEmpty())
+            assertEquals(2, receiptOnly.history!!.rows.size)
+            bananas.selected = true
+            bananas.inventoryUnit = InventoryUnit.EACH
+            assertEquals(ManualInventoryStore.Commit.CONFLICT, state.commitReview(draft, receiptOnly, null))
+            val combined = approved(draft, ReceiptConfirmationMode.INVENTORY_AND_RECEIPT)
+            assertEquals(ManualInventoryStore.Commit.COMMITTED, state.commitReview(draft, combined, null))
+
+            val reopened = ManualInventoryStore(path)
+            val saved = reopened.history()!!.single()
+            assertEquals(listOf("Ripe bananas"), reopened.load()!!.map { it.name })
+            assertEquals(listOf("Ripe bananas", "Dish soap"), saved.rows.map { it.description })
+            assertEquals(listOf(true, false), saved.rows.map { it.included })
+            assertEquals("7.50", saved.total.toPlainString())
+            assertEquals(listOf(
+                ReceiptRowAudit(extracted.rowId, ReceiptRowAudit.Action.REMOVED, null),
+                ReceiptRowAudit(bananas.rowId, ReceiptRowAudit.Action.ADDED, true),
+                ReceiptRowAudit(soap.rowId, ReceiptRowAudit.Action.ADDED, false),
+            ), saved.rowAudit)
+            assertEquals("USER", saved.fieldAudit.single { it.id == draft.receiptTotal.original.id }.source)
+            assertArrayEquals(evidence, Files.readAllBytes(directory.resolve(saved.evidenceFile!!)))
+
+            val receiptOnlyStore = ManualInventoryStore(directory.resolve("receipt-only.json"))
+            assertEquals(ManualInventoryStore.Commit.COMMITTED, receiptOnlyStore.commit(receiptOnly, evidence, null))
+            assertTrue(receiptOnlyStore.load()!!.isEmpty())
+            assertTrue(receiptOnlyStore.history()!!.single().rows.none { it.included })
+        } finally {
+            directory.toFile().deleteRecursively()
+        }
+    }
 
     @Test fun atomicHistoryRollbackReplayRetentionAndDeletion() {
         val directory = Files.createTempDirectory(context.cacheDir.toPath(), "task06-")

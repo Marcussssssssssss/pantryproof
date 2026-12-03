@@ -4,7 +4,11 @@ from __future__ import annotations
 
 import ast
 import inspect
+import re
 import unittest
+from pathlib import Path
+
+import yaml
 from dataclasses import FrozenInstanceError, replace
 from decimal import Decimal, ROUND_HALF_UP, localcontext
 
@@ -929,13 +933,14 @@ class BaselineB3Tests(unittest.TestCase):
         self.assertEqual(2, len(result.candidates[0].source_slices))
 
     def test_split_candidate_marker_is_retained_and_unknown_marker_is_vetoed(self) -> None:
-        for marker, expected_value in (("RM", "11.00"), ("USD", "12.00")):
+        for marker in ("MYR", "mYr", "myr", "RM", "$", "USD"):
             with self.subTest(marker=marker):
                 marker_id = f"marker-{marker}"
+                printed_marker = f"  {marker} " if marker == "mYr" else marker
                 base = self.with_extra_source_tokens(
                     self.b2_result(),
-                    self.token(marker_id, marker, 10, 140, width=35),
-                    self.token("marked-alternative", "11.00", 50, 140, width=55),
+                    self.token(marker_id, printed_marker, 10, 140, width=35),
+                    self.token("marked-alternative", "  11.00 ", 50, 140, width=55),
                 )
                 output = base.receipt_output
                 row = output.items[0]
@@ -951,17 +956,109 @@ class BaselineB3Tests(unittest.TestCase):
 
                 result = apply_b3(synthetic_b2)
 
-                self.assertEqual(
-                    expected_value, result.receipt_output.items[0].line_total.value
+                self.assertEqual(result, apply_b3(synthetic_b2))
+                self.assertIs(
+                    output.source_evidence, result.receipt_output.source_evidence
                 )
-                if marker == "RM":
+                self.assertEqual(
+                    "12.00" if marker == "USD" else "11.00",
+                    result.receipt_output.items[0].line_total.value,
+                )
+                if marker != "USD":
                     self.assertEqual(1, len(result.candidates))
+                    candidate = result.candidates[0]
+                    self.assertEqual(line_total.field_id, candidate.target_field_id)
+                    self.assertEqual("11.00", candidate.value)
                     self.assertEqual(
                         (marker_id, "marked-alternative"),
-                        result.candidates[0].source_token_ids,
+                        candidate.source_token_ids,
+                    )
+                    start = printed_marker.index(marker)
+                    expected_slices = (
+                        SourceSlice(marker_id, start, start + len(marker), marker),
+                        SourceSlice("marked-alternative", 2, 7, "11.00"),
+                    )
+                    self.assertEqual(expected_slices, candidate.source_slices)
+                    self.assertEqual(
+                        [expected_slices],
+                        [
+                            event.source_slices
+                            for event in result.rule_events
+                            if event.outcome is B3RuleOutcome.CANDIDATE_APPLIED
+                        ],
                     )
                 else:
                     self.assertEqual((), result.candidates)
+
+    def test_one_marker_supports_multiple_amount_tokens_within_one_role(self) -> None:
+        base = self.with_extra_source_tokens(
+            self.b2_result(),
+            self.token("marker", " mYr ", 10, 140),
+            self.token("first", "11.00", 60, 140),
+            self.token("second", "11.00", 110, 140),
+        )
+        output = base.receipt_output
+        row = output.items[0]
+        target = replace(
+            row.line_total,
+            value="12.00",
+            source_token_ids=("marker", "first", "second"),
+        )
+        item = replace(row, line_total=target)
+        result = apply_b3(B2ExtractionResult(replace(output, items=(item,)), None))
+
+        self.assertEqual("11.00", result.receipt_output.items[0].line_total.value)
+        self.assertEqual(1, len(result.candidates))
+        self.assertEqual(
+            (
+                SourceSlice("marker", 1, 4, "mYr"),
+                SourceSlice("first", 0, 5, "11.00"),
+                SourceSlice("second", 0, 5, "11.00"),
+            ),
+            result.candidates[0].source_slices,
+        )
+
+        shared_price = replace(
+            row.unit_price, source_token_ids=("marker", *row.unit_price.source_token_ids)
+        )
+        shared_item = replace(item, unit_price=shared_price)
+        shared = apply_b3(
+            B2ExtractionResult(replace(output, items=(shared_item,)), None)
+        )
+        self.assertEqual("12.00", shared.receipt_output.items[0].line_total.value)
+        self.assertEqual((), shared.candidates)
+        self.assertIn(
+            DiagnosticCode.CORRECTION_SHARED_TOKEN_AMBIGUOUS,
+            {diagnostic.code for diagnostic in shared.diagnostics},
+        )
+
+    def test_conflicting_standalone_candidate_markers_veto_both_orders(self) -> None:
+        base = self.with_extra_source_tokens(
+            self.b2_result(),
+            self.token("myr", "MYR", 10, 140),
+            self.token("dollar", "$", 60, 140),
+            self.token("amount", "11.00", 110, 140),
+        )
+        output = base.receipt_output
+        row = output.items[0]
+        for markers in (("myr", "dollar"), ("dollar", "myr")):
+            with self.subTest(markers=markers):
+                target = replace(
+                    row.line_total,
+                    value="12.00",
+                    source_token_ids=(*markers, "amount"),
+                )
+                item = replace(row, line_total=target)
+                result = apply_b3(
+                    B2ExtractionResult(replace(output, items=(item,)), None)
+                )
+                self.assertEqual("12.00", result.receipt_output.items[0].line_total.value)
+                self.assertEqual((), result.candidates)
+                for phase in ArithmeticPhase:
+                    self.assertEqual(
+                        ArithmeticOutcome.CONFLICTING_CURRENCY_MARKERS,
+                        self.arithmetic(result, ArithmeticScope.ITEM, phase)[0].outcome,
+                    )
 
     def test_unsupported_or_signed_money_substrings_are_not_candidates(self) -> None:
         for index, literal in enumerate(("EUR 11.00", "(11.00)", "-11.00")):
@@ -1601,6 +1698,80 @@ class BaselineB3Tests(unittest.TestCase):
                 for row in result.receipt_output.items
             )
         )
+
+
+    def test_manifest_regex_literals_and_effective_flags(self) -> None:
+        path = Path(__file__).resolve().parents[1] / "docs" / "b3_freeze_manifest_v0.yaml"
+        manifest = yaml.safe_load(path.read_text(encoding="utf-8"))
+        grammar = manifest["literal_grammars"]
+        patterns = {name: obj for name, obj in vars(baseline_b3).items() if isinstance(obj, re.Pattern)}
+        self.assertEqual(set(patterns), set(manifest["compiled_regex"]))
+        for name, spec in manifest["compiled_regex"].items():
+            with self.subTest(pattern=name):
+                self.assertEqual(grammar[spec["literal"]], patterns[name].pattern)
+                self.assertEqual(spec["flags"], patterns[name].flags)
+        source = ast.parse(inspect.getsource(baseline_b3))
+        inline = set()
+        for call in ast.walk(source):
+            if not (isinstance(call, ast.Call) and isinstance(call.func, ast.Attribute)
+                    and isinstance(call.func.value, ast.Name) and call.func.value.id == "re"
+                    and call.func.attr in {"fullmatch", "search"}):
+                continue
+            self.assertEqual(2, len(call.args))
+            self.assertFalse(call.keywords)  # The inline calls use default Unicode flags.
+            literal = call.args[0].value
+            inline.add((call.func.attr, literal, re.compile(literal).flags))
+        self.assertEqual(inline, {(spec["call"], grammar[key], spec["flags"])
+                                  for key, spec in manifest["inline_regex"].items()})
+        self.assertEqual(baseline_b3._QUANTITY_NUMBER, grammar["quantity_number"])
+        self.assertEqual(baseline_b3._MONEY_NUMBER, grammar["money_number"])
+        self.assertEqual(baseline_b3._MONTH_NAMES, grammar["english_month"])
+        self.assertFalse(manifest["freeze_evidence"]["recorded_for_held_out_evaluation"])
+
+    def test_operation_precision_and_adjustment_input_order(self) -> None:
+        a = Decimal("123456789012345678901234567890.555")
+        b = Decimal("0.01")
+        ctx = baseline_b3._decimal_context(a, b)
+        self.assertEqual(33 + 1 + 2 + 4, ctx.prec)
+        self.assertEqual(ROUND_HALF_UP, ctx.rounding)
+        with localcontext() as ambient:
+            ambient.prec = 3
+            self.assertEqual(Decimal("123456789012345678901234567890.56"), baseline_b3._quantize_currency(a))
+        # Reverse lexical and geometric order. Adjustments follow the OCR source tuple.
+        tokens = (self.token("z", "  TAX: RM 0.60 ", 0, 150),
+                  self.token("a", "DISCOUNT -0.25", 0, 120))
+        source = self.with_extra_source_tokens(self.b2_result(), *tokens)
+        result = apply_b3(source)
+        self.assertEqual(result, apply_b3(source))
+        self.assertEqual([SourceSlice("z", 7, 14, "RM 0.60"), SourceSlice("a", 10, 14, "0.25")],
+                         [adj.source_slice for adj in result.adjustments])
+        self.assertEqual([f"{self.RECEIPT_ID}:b3:adjustment:{n:06d}" for n in (0, 1)],
+                         [adj.adjustment_id for adj in result.adjustments])
+        self.assertEqual([AdjustmentDirection.ADD, AdjustmentDirection.SUBTRACT],
+                         [adj.direction for adj in result.adjustments])
+
+    def test_extractor_stage_and_common_baseline_disposition(self) -> None:
+        from evaluation.prediction_schema import PredictionProvenance
+        from evaluation.research_execution_v1 import CommonCompleteness
+        from evaluation.research_runner_v0 import _baseline, source_digest
+        from pipeline.contracts import ReceiptFieldName
+
+        policy = CommonCompleteness("synthetic", "generated", 1, tuple(ReceiptFieldName))
+        for date, extraction, disposition in (
+            ("2026-10-13", ReceiptExtractionStatus.EXTRACTED, PolicyState.AUTO_RESOLVED),
+            ("10/11/2026", ReceiptExtractionStatus.PARTIAL, PolicyState.REVIEW_REQUIRED),
+        ):
+            with self.subTest(date=date):
+                evidence = self.evidence(self.simple_tokens(date_value=date))
+                b3 = apply_b3(extract_b2(evidence)).receipt_output
+                run = _baseline("B3", evidence, PredictionProvenance("generated", source_digest(evidence), "test"),
+                                policy.baseline_decisions)
+                self.assertEqual(OutputStage.PRE_REVIEW_AUTOMATIC, b3.output_stage)
+                self.assertEqual(extraction, b3.extraction_status)
+                self.assertEqual(extraction, run.prediction.extraction_status)
+                self.assertEqual(disposition, run.disposition.state)
+                self.assertEqual(disposition is PolicyState.REVIEW_REQUIRED,
+                                 any(d.state is PolicyState.REVIEW_REQUIRED for d in run.decisions))
 
 
 if __name__ == "__main__":
