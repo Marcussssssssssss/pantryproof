@@ -24,8 +24,6 @@ from time import monotonic
 from typing import Callable, Protocol
 import zlib
 
-from PIL import Image
-
 from pipeline.contracts import FailureStage
 from pipeline.presentation_v1 import conformance
 from pipeline.presentation_v1.review_conformance import (
@@ -415,6 +413,8 @@ def _png_for_decoding(encoded: bytes, deadline: float) -> bytearray:
 
 
 def _validate_png(encoded: bytes, deadline: float) -> None:
+    from PIL import Image
+
     try:
         with BytesIO(_png_for_decoding(encoded, deadline)) as stream:
             with Image.open(stream, formats=("PNG",)) as image:

@@ -1,5 +1,7 @@
 # PantryProof Android
 
+For genuine OCR and receipt review entirely on an Android phone, use the [standalone build instructions](ON_DEVICE.md). The steps below cover the Windows companion fallback.
+
 The presentation APK uses the Windows companion for receipt OCR and the Price-Verified Self-Correction Pipeline. The standard release supports manual receipt entry and inventory management offline. Both save confirmed Inventory and Receipt History data in private local storage. Android 8.0 (API 26) or newer is required.
 
 ## Prepare the Windows host

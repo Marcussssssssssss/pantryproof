@@ -16,3 +16,6 @@ dependencyResolutionManagement {
 
 rootProject.name = "PantryProofAndroid"
 include(":app")
+if (providers.gradleProperty("pantryProofOnDevice").orNull == "true") {
+    include(":ondevice")
+}

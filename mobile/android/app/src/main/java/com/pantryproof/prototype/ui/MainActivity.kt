@@ -83,6 +83,8 @@ import com.pantryproof.prototype.data.ReceiptPresentationUiResult
 import com.pantryproof.prototype.data.ReceiptProcessingLifecycle
 import com.pantryproof.prototype.data.ReceiptProcessingRequest
 import com.pantryproof.prototype.data.SyntheticReceiptProcessingTransport
+import com.pantryproof.prototype.data.OnDeviceReceiptBackendProvider
+import com.pantryproof.prototype.data.OnDeviceReceiptTransport
 import com.pantryproof.prototype.data.T09HttpTransport
 import com.pantryproof.prototype.data.T09ProcessingConfig
 import com.pantryproof.prototype.data.CompanionPairingStore
@@ -178,8 +180,10 @@ class MainActivity : ComponentActivity() {
     private var inventoryImeVisible = false
     private val inventorySheets = mutableListOf<Dialog>()
     private val inventorySheet: Dialog? get() = inventorySheets.lastOrNull { it.isShowing }
+    private val onDeviceProvider: OnDeviceReceiptBackendProvider?
+        get() = application as? OnDeviceReceiptBackendProvider
     private val developmentAvailable: Boolean
-        get() = applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
+        get() = onDeviceProvider == null && applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
     private var selectedImageUri: Uri? = null
     private var selectedImageCrop: ReceiptCrop? = null
     private var cropEditorDialog: Dialog? = null
@@ -310,7 +314,7 @@ class MainActivity : ComponentActivity() {
                 if (selectedImageForDevelopment || (developmentAvailable && !T09ProcessingConfig.isCapable(packageName))) {
                     Screen.SELECTED_PROCESSING
                 } else Screen.PREVIEW
-            Screen.T09_PROCESSING.name -> if (developmentAvailable && T09ProcessingConfig.isCapable(packageName)) {
+            Screen.T09_PROCESSING.name -> if (onDeviceProvider != null || developmentAvailable && T09ProcessingConfig.isCapable(packageName)) {
                 Screen.T09_PROCESSING
             } else Screen.PREVIEW
             else -> runCatching { Screen.valueOf(name) }.getOrNull()
@@ -612,19 +616,21 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun receiptProcessingConfiguration(): Intent? {
-        if (!T09ProcessingConfig.isCapable(packageName)) return null
+        if (onDeviceProvider != null || !T09ProcessingConfig.isCapable(packageName)) return null
         val intent = Intent().setClassName(packageName, "com.pantryproof.prototype.T09DebugConfigurationActivity")
         return intent.takeIf { packageManager.resolveActivity(it, 0) != null }
     }
 
     private fun processSelectedReceipt() {
         if (currentScreen != Screen.PREVIEW || selectedImageUri == null) return
-        val session = companionPairing.read()?.session()
-        if (session == null) {
-            receiptProcessingConfiguration()?.let(::startActivity)
-            return
+        if (onDeviceProvider == null) {
+            val session = companionPairing.read()?.session()
+            if (session == null) {
+                receiptProcessingConfiguration()?.let(::startActivity)
+                return
+            }
+            liveSession = session
         }
-        liveSession = session
         startLiveWhenPrepared = true
         livePhase = T09HttpTransport.Phase.PREPARING
         liveCancelled = false
@@ -879,7 +885,9 @@ class MainActivity : ComponentActivity() {
             val encoder = SelectedImageSnapshotEncoder(applicationContext.contentResolver)
             val prepared = PreparedReceiptImage()
             preparedLiveImage = prepared
-            val transport = T09HttpTransport(
+            val transport = onDeviceProvider?.let { provider ->
+                OnDeviceReceiptTransport(provider, SystemClock::elapsedRealtime, prepared::uploadBytes)
+            } ?: T09HttpTransport(
                 session = checkNotNull(liveSession),
                 nowMillis = SystemClock::elapsedRealtime,
                 preparePng = prepared::uploadBytes,
@@ -1004,7 +1012,12 @@ class MainActivity : ComponentActivity() {
         }
         setScreen(getString(if (live) R.string.t09_processing_title else R.string.selected_processing_title), true) {
             if (live || current !is ReceiptProcessingLifecycle.State.Pending && result !is ReceiptPresentationUiResult.Available) {
-                add(bodyText(getString(if (live) R.string.t09_processing_notice else R.string.v4_test_boundary)))
+                val notice = when {
+                    !live -> R.string.v4_test_boundary
+                    onDeviceProvider != null -> R.string.on_device_processing_notice
+                    else -> R.string.t09_processing_notice
+                }
+                add(bodyText(getString(notice)))
                 add(space(6))
             }
             val panel = if (live) when (input) {
@@ -1114,7 +1127,7 @@ class MainActivity : ComponentActivity() {
             }
             if (live && current is ReceiptProcessingLifecycle.State.Ready) {
                 preparedLiveImage?.bitmap?.let { bitmap ->
-                    add(bodyText("Exact image to submit"))
+                    add(bodyText(getString(if (onDeviceProvider != null) R.string.on_device_processing_image else R.string.t09_processing_image)))
                     add(submittedImageView(bitmap))
                 }
             }
@@ -1605,6 +1618,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun liveProcessingPanel(current: ReceiptProcessingLifecycle.State): View {
+        val onDevice = onDeviceProvider != null
         if (current is ReceiptProcessingLifecycle.State.Finished) {
             return when (val outcome = current.outcome) {
                 is ReceiptProcessingLifecycle.Outcome.Presentation ->
@@ -1616,44 +1630,54 @@ class MainActivity : ComponentActivity() {
                     } else presentationStatePanel(outcome.result, live = true)
                 is ReceiptProcessingLifecycle.Outcome.HttpRefusal -> httpRefusalPanel(outcome.status)
                 ReceiptProcessingLifecycle.Outcome.LocalFailure.PROTOCOL_FAILURE -> ui.statePanel(
-                    "Companion response interrupted", companionRecoveryMessage(), PantryBannerTone.ERROR,
+                    getString(if (onDevice) R.string.on_device_processing_invalid else R.string.companion_response_interrupted),
+                    receiptProcessingRecoveryMessage(), PantryBannerTone.ERROR,
                 )
                 ReceiptProcessingLifecycle.Outcome.LocalFailure.COMPANION_TRUST_FAILURE -> ui.statePanel(
                     getString(R.string.companion_trust_error_title), getString(R.string.companion_trust_error_body),
                     PantryBannerTone.ERROR,
                 )
                 ReceiptProcessingLifecycle.Outcome.LocalFailure.IMAGE_LIMIT -> ui.statePanel(
-                    "Image cannot be sent", "Go back and recrop or choose a smaller receipt image.", PantryBannerTone.ERROR,
+                    getString(if (onDevice) R.string.on_device_processing_image_limit else R.string.receipt_processing_image_limit),
+                    getString(R.string.receipt_processing_image_limit_hint), PantryBannerTone.ERROR,
                 )
                 ReceiptProcessingLifecycle.Outcome.LocalFailure.TIMEOUT -> ui.statePanel(
-                    getString(R.string.t09_processing_timeout), companionRecoveryMessage(),
+                    getString(R.string.t09_processing_timeout), receiptProcessingRecoveryMessage(),
                     PantryBannerTone.INFO,
                 )
                 else -> ui.statePanel(
-                    getString(R.string.receipt_companion_error_title), companionRecoveryMessage(),
+                    getString(if (onDevice) R.string.t09_processing_failure else R.string.receipt_companion_error_title),
+                    receiptProcessingRecoveryMessage(),
                     PantryBannerTone.ERROR,
                 )
             }
         }
-        val title = if (current is ReceiptProcessingLifecycle.State.Pending) {
-            when (livePhase) {
-                T09HttpTransport.Phase.PREPARING -> R.string.selected_processing_preparing
-                T09HttpTransport.Phase.UPLOADING -> R.string.t09_processing_uploading
-                T09HttpTransport.Phase.WAITING_FOR_RESULT -> R.string.t09_processing_waiting
+        val title = when {
+            current is ReceiptProcessingLifecycle.State.Pending -> {
+                if (onDevice) R.string.on_device_processing_active else when (livePhase) {
+                    T09HttpTransport.Phase.PREPARING -> R.string.selected_processing_preparing
+                    T09HttpTransport.Phase.UPLOADING -> R.string.t09_processing_uploading
+                    T09HttpTransport.Phase.WAITING_FOR_RESULT -> R.string.t09_processing_waiting
+                }
             }
-        } else if (liveCancelled) R.string.t09_processing_cancelled else R.string.t09_processing_ready
+            liveCancelled -> R.string.t09_processing_cancelled
+            else -> R.string.t09_processing_ready
+        }
         val body = when {
             current is ReceiptProcessingLifecycle.State.Pending -> R.string.t09_processing_can_cancel
+            liveCancelled && onDevice -> R.string.on_device_processing_recovery
             liveCancelled -> R.string.t09_processing_cancelled_body
+            onDevice -> R.string.on_device_processing_ready_body
             else -> R.string.t09_processing_ready_body
         }
         return ui.statePanel(getString(title), getString(body), PantryBannerTone.INFO)
     }
 
-    private fun companionRecoveryMessage() = getString(
-        if (liveSession?.scheme == "https") R.string.receipt_companion_wifi_error_body
-        else R.string.receipt_companion_error_body,
-    )
+    private fun receiptProcessingRecoveryMessage() = getString(when {
+        onDeviceProvider != null -> R.string.on_device_processing_recovery
+        liveSession?.scheme == "https" -> R.string.receipt_companion_wifi_error_body
+        else -> R.string.receipt_companion_error_body
+    })
 
     private fun httpRefusalPanel(status: Int): View {
         val message = when (status) {
@@ -1665,7 +1689,7 @@ class MainActivity : ComponentActivity() {
             422 -> "The backend could not read the submitted image. Recrop, replace it, or enter the receipt manually."
             429 -> "The companion is busy. Wait a moment, then tap Retry processing."
             500 -> "The backend failed to produce a result. Retry once it is ready, or enter the receipt manually."
-            503 -> companionRecoveryMessage()
+            503 -> receiptProcessingRecoveryMessage()
             504 -> "The backend reached its time limit. Wait for cleanup before making a new explicit attempt."
             else -> "Go back and check the approved local backend."
         }
@@ -1715,7 +1739,11 @@ class MainActivity : ComponentActivity() {
             add(space(8))
             add(ui.banner(
                 getString(if (developmentAvailable) R.string.add_receipt_privacy_title else R.string.receipt_privacy_title),
-                getString(if (developmentAvailable) R.string.add_receipt_privacy_body else R.string.receipt_privacy_body),
+                getString(when {
+                    onDeviceProvider != null -> R.string.on_device_receipt_privacy_body
+                    developmentAvailable -> R.string.add_receipt_privacy_body
+                    else -> R.string.receipt_privacy_body
+                }),
                 PantryBannerTone.INFO,
             ))
             if (developmentAvailable) {
@@ -1980,7 +2008,7 @@ class MainActivity : ComponentActivity() {
                     add(bodyText(getString(R.string.crop_applied)).apply { id = R.id.preview_crop_status })
                 }
                 add(originalRetentionChoice())
-                val processAvailable = forDevelopment || configuration != null
+                val processAvailable = onDeviceProvider != null || forDevelopment || configuration != null
                 val manual = ui.actionButton(getString(R.string.manual_start_action),
                     if (processAvailable) PantryActionStyle.TERTIARY else PantryActionStyle.PRIMARY,
                     viewId = R.id.preview_continue) { startManualReceipt() }

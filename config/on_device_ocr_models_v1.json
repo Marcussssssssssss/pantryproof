@@ -1,0 +1,29 @@
+{
+  "schema": 1,
+  "onnx_runtime": "1.21.0",
+  "paddle_profile": "config/application_development_v1.json",
+  "assets": {
+    "detector.onnx": {
+      "bytes": 62032837,
+      "sha256": "eb13b44b25bb36f89528b68720af8a61d9cf381176107f465db1757b65d086e1"
+    },
+    "recognizer.onnx": {
+      "bytes": 76554979,
+      "sha256": "9c09abf0957f7968c7586464b7397b84ad2387a0497a351af40e9acc71b673ba"
+    },
+    "characters.json": {
+      "bytes": 112367,
+      "sha256": "d0f188dc99b79444bb4f11747e76197ce43a54e332cf10c0cb6da32415361dae"
+    }
+  },
+  "models": {
+    "detector": {
+      "publisher_repository": "PaddlePaddle/PP-OCRv6_medium_det_onnx",
+      "revision": "61323801669c338b7891481ec7bac61ce31b576a"
+    },
+    "recognizer": {
+      "publisher_repository": "PaddlePaddle/PP-OCRv6_medium_rec_onnx",
+      "revision": "50c7eacafc52fa7bcf4194e8cd08e46f8558504b"
+    }
+  }
+}

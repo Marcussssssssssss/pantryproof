@@ -3,11 +3,12 @@ package com.pantryproof.prototype.ui
 import com.pantryproof.prototype.contract.v1.PresentationConsumerContext
 import com.pantryproof.prototype.contract.v1.PresentationConsumerMode
 import com.pantryproof.prototype.data.BoundSyntheticReceiptProcessingTransport
+import com.pantryproof.prototype.data.LiveReceiptProcessingLimits
+import com.pantryproof.prototype.data.LiveReceiptProcessingTransport
 import com.pantryproof.prototype.data.ReceiptProcessingLifecycle
 import com.pantryproof.prototype.data.ReceiptProcessingRequest
 import com.pantryproof.prototype.data.ReceiptProcessingTransport
 import com.pantryproof.prototype.data.ReceiptSubmissionBinding
-import com.pantryproof.prototype.data.T09HttpTransport
 import java.util.WeakHashMap
 
 /** Serialized UI owner. Image preparation is a local prerequisite, not an I2C outcome. */
@@ -77,7 +78,7 @@ internal class SelectedImageProcessingController private constructor(
     )
 
     constructor(
-        transport: T09HttpTransport,
+        transport: LiveReceiptProcessingTransport,
         postWorker: (() -> Unit) -> Unit,
         postUi: (() -> Unit) -> Unit,
         schedule: (Long, () -> Unit) -> Unit,
@@ -97,10 +98,10 @@ internal class SelectedImageProcessingController private constructor(
         postUi = postUi,
         schedule = schedule,
         nowMillis = nowMillis,
-        timeoutMillis = T09HttpTransport.TOTAL_MS,
+        timeoutMillis = LiveReceiptProcessingLimits.TIMEOUT_MILLIS,
         newImageId = newImageId,
         newRequestId = newRequestId,
-        maximumBytes = T09HttpTransport.MAX_PNG_BYTES,
+        maximumBytes = LiveReceiptProcessingLimits.MAX_PNG_BYTES,
         onChanged = onChanged,
         consumerMode = PresentationConsumerMode.LIVE,
     )
