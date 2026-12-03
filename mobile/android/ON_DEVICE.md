@@ -21,7 +21,7 @@ Open **PantryProof**, choose **Add receipt**, capture or import a receipt, and t
 
 | Part | Implementation |
 | --- | --- |
-| OCR | PaddlePaddle’s official PP-OCRv6 Medium detection and recognition ONNX exports, ONNX Runtime Android 1.21.0, and OpenCV Android 4.10.0 |
+| OCR | PaddlePaddle’s official PP-OCRv6 Medium detection and recognition ONNX exports, ONNX Runtime Android 1.21.1, and OpenCV Android 4.12.0 |
 | Python | Chaquopy 17.2.0, CPython 3.13, with the repository’s existing processing and review code |
 | Receipt profile | Hash-verified reconstruction weights, calibration and retailer resources from the 56-receipt fitting release |
 | Review terminology | [Kuala Lumpur PriceCatcher snapshot](../../resources/receipt_pricecatcher_kl_v1.json) for the existing terminology mappings in the review UI |
@@ -38,4 +38,4 @@ The [host parity check](../../scripts/verify_on_device_ocr_parity.py) uses only 
 
 The [Android smoke test](app/src/androidTestOnDevice/java/com/pantryproof/prototype/OnDeviceReceiptSmokeInstrumentedTest.kt) runs the bundled OCR and fitted pipeline on a generated receipt and verifies confirmation and durable storage. Build the companion test APK with `:app:assembleOnDeviceAndroidTest -PpantryProofOnDevice=true -PpantryProofOnDeviceInstrumentation=true`. The smoke test emits the confirmation ID needed by the separate cold-restart check.
 
-The baseline physical test phone used 4 KiB memory pages. OpenCV 4.10.0 in this APK has 4 KiB ELF load alignment. Compatibility with devices that require 16 KiB alignment is unverified.
+The ARM64 ONNX Runtime and OpenCV builds use 16 KiB ELF load alignment. When changing native dependencies, check the load segments of every shared library in the final APK and use `zipalign -c -P 16 -v 4 app-release.apk` to check APK packaging. Exercise the receipt smoke test on a device running with 16 KiB memory pages to verify runtime compatibility.

@@ -1346,7 +1346,6 @@ class MainActivity : ComponentActivity() {
 
     private fun showFieldEvidence(draft: LiveReceiptReviewDraft, field: LiveReceiptReviewDraft.Field) {
         val backend = requireNotNull(field.backend)
-        val today = state.currentLocalDate()
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(8), dp(20), dp(8))
@@ -1354,7 +1353,6 @@ class MainActivity : ComponentActivity() {
         val dialog = AlertDialog.Builder(this).setTitle(reviewRoleLabel(backend.role))
             .setView(ScrollView(this).apply { addView(content) })
             .setNegativeButton(android.R.string.cancel, null).create()
-        fun text(value: String) { content.addView(bodyText(value)) }
         fun action(label: String, block: () -> Unit) {
             content.addView(ui.actionButton(label, PantryActionStyle.SECONDARY) {
                 if (liveReviewDraft !== draft) return@actionButton
@@ -1362,49 +1360,18 @@ class MainActivity : ComponentActivity() {
                 block()
             })
         }
-        fun candidate(label: String, source: LiveReceiptReviewDraft.CandidateSource, candidateId: String, raw: String?) {
-            text("$label · ${raw ?: "Missing"}")
-            val offer = field.offer(source, candidateId, today)
-            if (offer != null) action("Accept $label") {
+        val selected = backend.selected
+        val offer = field.offer(
+            LiveReceiptReviewDraft.CandidateSource.SELECTED_PRE_REVIEW, selected.id, state.currentLocalDate(),
+        )
+        val value = offer?.value ?: selected.canonical ?: selected.raw ?: "Missing"
+        content.addView(bodyText("Proposed Pipeline value · $value"))
+        if (offer != null) {
+            action("Accept value") {
                 if (field.accept(offer, state.currentLocalDate())) preserveReviewScroll()
             }
         }
-        candidate("Selected pre-review value", LiveReceiptReviewDraft.CandidateSource.SELECTED_PRE_REVIEW,
-            backend.selected.id, backend.selected.raw)
-        candidate("Original extraction", LiveReceiptReviewDraft.CandidateSource.ORIGINAL_B2_C0,
-            backend.original.value.id, backend.original.value.raw)
-        backend.recommendation?.let {
-            val recommendation = (listOf(backend.original.value) + backend.alternatives.map { item -> item.value })
-                .first { item -> item.id == it.candidateId }
-            text("Correction suggestion · ${it.recommendation} · ${recommendation.raw ?: "Missing"} · ${it.reason}")
-        }
-        text("Backend decision · ${backend.disposition.name}")
-        text("Calibrated probability · ${backend.probability?.toPlainString() ?: "Unavailable · ${backend.probabilityUnavailableReason}"}")
-        text("Correction reason · ${backend.correctionReason}")
-        if (backend.suspicionReasons.isNotEmpty()) text("Review cues · ${backend.suspicionReasons.joinToString()}")
-        if (backend.conflict == true) text("Backend recorded an unresolved conflict.")
-        text("Retailer evidence · ${backend.retailer.status} · ${backend.retailer.reason}")
-        backend.retailer.refs.forEach { text("${it.entryId} · ${it.resource}") }
-        text(priceEvidenceLabel(backend.price))
-        addFieldSource(content, draft, backend.selected.tokenIds, "Selected OCR evidence")
-        if (backend.original.value.tokenIds != backend.selected.tokenIds) {
-            addFieldSource(content, draft, backend.original.value.tokenIds, "Original OCR evidence")
-        }
-        backend.alternatives.forEachIndexed { index, alternative ->
-            content.addView(divider())
-            candidate("Alternative ${index + 1}", LiveReceiptReviewDraft.CandidateSource.ALTERNATIVE,
-                alternative.value.id, alternative.value.raw)
-            text("${alternative.status} · Calibrated probability ${alternative.probability?.toPlainString() ?: "unavailable"}")
-            if (alternative.constraints.isNotEmpty()) text(alternative.constraints.joinToString())
-            if (alternative.replacementSupport.isNotEmpty()) text(alternative.replacementSupport.joinToString())
-            text("Retailer evidence · ${alternative.retailer.status} · ${alternative.retailer.reason}")
-            text(priceEvidenceLabel(alternative.price))
-            alternative.references.forEach { ref ->
-                ref.observed?.let { text("Observed · $it") }
-                ref.spans.forEach { text("OCR span · ${it.text}") }
-            }
-            addFieldSource(content, draft, alternative.value.tokenIds, "Alternative OCR evidence")
-        }
+        addFieldSourceRegion(content, draft, selected.tokenIds)
         content.addView(divider())
         action("Edit value") { editLiveReviewField(field) }
         if (backend.role == ReceiptFieldRole.UNIT_PRICE) {
@@ -1415,11 +1382,6 @@ class MainActivity : ComponentActivity() {
         dialog.show()
     }
 
-    private fun priceEvidenceLabel(price: com.pantryproof.prototype.contract.review.PriceEvidence): String =
-        listOfNotNull("Price evidence · ${price.status} · ${price.reason}",
-            price.observed?.let { "Observed RM $it" }, price.basis?.let { "Comparison basis $it" },
-            price.low?.let { "Reference band RM $it–${price.high}" }).joinToString(" · ")
-
     private fun submittedImageView(bitmap: Bitmap) = android.widget.ImageView(this).apply {
         setImageBitmap(bitmap)
         adjustViewBounds = true
@@ -1429,16 +1391,15 @@ class MainActivity : ComponentActivity() {
         layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
     }
 
-    private fun addFieldSource(content: LinearLayout, draft: LiveReceiptReviewDraft, ids: List<String>, label: String) {
+    private fun addFieldSourceRegion(content: LinearLayout, draft: LiveReceiptReviewDraft, ids: List<String>) {
         val ocr = draft.wrapper?.review?.ocr ?: return
         val indexed = ocr.tokens.associateBy { it.id }
         val tokens = ids.mapNotNull(indexed::get)
         if (tokens.isEmpty()) return
-        content.addView(bodyText("$label · ${tokens.joinToString(" ") { it.text }}"))
         val bitmap = preparedLiveImage?.bitmap
         val current = selectedProcessingController?.state as? ReceiptProcessingLifecycle.State.Finished
         if (current?.request !== draft.request || bitmap == null || bitmap.width != ocr.width || bitmap.height != ocr.height) {
-            content.addView(bodyText("Submitted image unavailable. The OCR text is shown above."))
+            content.addView(bodyText("Source region unavailable"))
             return
         }
         content.addView(ui.actionButton("View source region", PantryActionStyle.TERTIARY) {
@@ -1496,7 +1457,7 @@ class MainActivity : ComponentActivity() {
         else shown.offers.joinToString("\n") { offer ->
             val field = requireNotNull(fields.getValue(offer.fieldId).backend)
             val row = field.rowId?.let { id -> "Item ${draft.items.indexOfFirst { it.rowId == id } + 1} · " }.orEmpty()
-            "$row${reviewRoleLabel(field.role)} · ${offer.value} · Selected pre-review"
+            "$row${reviewRoleLabel(field.role)} · ${offer.value}"
         }
         AlertDialog.Builder(this).setTitle("Approve displayed values").setMessage(explanation)
             .setNegativeButton(android.R.string.cancel, null).apply {
