@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="usb_fixture_app_label">PantryProof USB Fixtures</string>
+    <string name="usb_fixture_title">USB fixture connectivity</string>
+    <string name="usb_fixture_description">Use USB reverse forwarding and the disposable fixture service on your development computer. This check sends a built-in test image.</string>
+    <string name="usb_fixture_send">Send built-in fixture</string>
+    <string name="usb_fixture_pending">Checking USB connectivity…</string>
+    <string name="usb_fixture_pass">USB fixture exchange passed.</string>
+    <string name="usb_fixture_unreachable">Could not reach the USB fixture service. Check the USB reverse mapping and the disposable service, then try again.</string>
+    <string name="usb_fixture_unexpected">The service did not return the expected fixture response.</string>
+</resources>

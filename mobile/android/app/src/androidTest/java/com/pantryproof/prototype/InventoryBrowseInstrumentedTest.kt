@@ -90,33 +90,54 @@ class InventoryBrowseInstrumentedTest {
         assertRows("stock-rice", "stock-eggs", "stock-oil")
         onView(withId(R.id.sage_inventory_groups)).check(matches(isDisplayed()))
         onView(withText("Jasmine Rice 5kg")).check(matches(not(isDisplayed())))
+        awaitCount("3 items")
         onView(withId(R.id.sage_expand_all)).perform(sageScrollTo(), click())
         onView(withText("Jasmine Rice 5kg")).perform(scrollTo()).check(matches(isDisplayed()))
-        onView(withId(R.id.inventory_browse_count)).check(matches(withText("Showing 3 of 3 items")))
+        onView(allOf(withText(R.string.inventory_source_demo), isDescendantOfA(withTagValue(equalTo("stock-rice")))))
+            .check(matches(isDisplayed()))
+        awaitCount("3 items")
+        captureV534("05-demo-stock")
+        openSageInventoryDetails("stock-rice")
+        onView(withText(R.string.inventory_session_only)).check(matches(isDisplayed()))
+        pressBack()
+        onView(withId(R.id.sage_expand_all)).perform(sageScrollTo(), click())
+        onView(withText("Jasmine Rice 5kg")).check(matches(not(isDisplayed())))
+        awaitCount("3 items")
         onView(withId(R.id.inventory_clear_search)).check(matches(not(isEnabled())))
     }
 
     @Test fun searchTrimsWhitespaceIgnoresCaseAndClearRestoresAllItems() {
-        launch(); search("  rIcE  ")
+        launch()
+        awaitCount("5 items")
+        assertCategoryHeadingGap()
+        onView(withText("Items saved on this device and temporary demo stock.")).check(doesNotExist())
+        onView(withText("Showing 5 of 5 items")).check(doesNotExist())
+        captureV534("01-normal")
+        search("  rIcE  ")
         assertRows("stock-z", "receipt-one", "manual-receipt-one")
         awaitCount("Showing 3 of 5 items")
+        captureV534("02-search-filtered")
         onView(withId(R.id.inventory_clear_search)).perform(sageScrollTo(), click())
         assertRows(*fixture.map { it.id }.toTypedArray())
         onView(withId(R.id.inventory_search)).check(matches(withText("")))
-        awaitCount("Showing 5 of 5 items")
+        awaitCount("5 items")
     }
 
     @Test fun singleItemInventoryUsesSingularTotalCount() {
         launch(fixture.take(1))
         assertRows("stock-z")
-        awaitCount("Showing 1 of 1 item")
-        onView(withId(R.id.inventory_browse_count)).check(matches(withText("Showing 1 of 1 item")))
+        awaitCount("1 item")
+        filter("Existing baseline/demo inventory")
+        awaitCount("1 item")
+        search("Zulu")
+        assertRows("stock-z")
+        awaitCount("1 item")
         search("no such fictional product")
         assertRows()
         awaitCount("Showing 0 of 1 item")
         onView(withId(R.id.inventory_clear_search)).perform(sageScrollTo(), click())
         assertRows("stock-z")
-        awaitCount("Showing 1 of 1 item")
+        awaitCount("1 item")
     }
 
     @Test fun oneVisibleItemOfFiveKeepsPluralTotalCount() {
@@ -124,38 +145,55 @@ class InventoryBrowseInstrumentedTest {
         search("Zulu")
         assertRows("stock-z")
         awaitCount("Showing 1 of 5 items")
-        onView(withId(R.id.inventory_browse_count)).check(matches(withText("Showing 1 of 5 items")))
+        onView(withId(R.id.inventory_summary)).check(matches(withText("Showing 1 of 5 items")))
         onView(withId(R.id.inventory_clear_search)).perform(sageScrollTo(), click())
         assertRows(*fixture.map { it.id }.toTypedArray())
-        awaitCount("Showing 5 of 5 items")
+        awaitCount("5 items")
     }
 
     @Test fun allSortModesHaveDeterministicPresentationOrder() {
         launch()
         sort("Product name A–Z")
         assertRows("stock-a", "stock-duplicate", "manual-receipt-one", "receipt-one", "stock-z")
+        awaitCount("5 items")
         recordSageScreen("03b-inventory-flat")
         sort("Quantity low to high")
         assertRows("stock-a", "manual-receipt-one", "stock-duplicate", "stock-z", "receipt-one")
+        awaitCount("5 items")
         sort("Quantity high to low")
         assertRows("receipt-one", "stock-z", "manual-receipt-one", "stock-duplicate", "stock-a")
+        awaitCount("5 items")
         sort("Original order")
         assertRows(*fixture.map { it.id }.toTypedArray())
+        awaitCount("5 items")
     }
 
     @Test fun sourceFiltersUseExistingIdGroupsAndPreserveBadges() {
         launch(); filter("Existing baseline/demo inventory")
         assertRows("stock-z", "stock-a", "stock-duplicate")
+        awaitCount("Showing 3 of 5 items")
         filter("Temporary receipt-preview items"); assertRows("receipt-one")
-        onView(withText(R.string.inventory_item_source)).perform(scrollTo()).check(matches(isDisplayed()))
+        onView(withText(R.string.inventory_source_preview)).perform(sageScrollTo()).check(matches(isDisplayed()))
         filter("Manually entered receipt items"); assertRows("manual-receipt-one")
-        onView(withText(R.string.manual_inventory_source)).perform(scrollTo()).check(matches(isDisplayed()))
+        onView(withText(R.string.manual_inventory_source)).check(doesNotExist())
+        openSageInventoryDetails("manual-receipt-one")
+        onView(withText("Source: Manual receipt")).check(matches(isDisplayed()))
+        onView(withText(R.string.sage_durable_stock)).check(matches(isDisplayed()))
+        pressBack()
         filter("All items"); assertRows(*fixture.map { it.id }.toTypedArray())
+        awaitCount("5 items")
     }
 
     @Test fun combinedSearchSortAndFilterDoNotChangeStock() {
         launch(); search(" APPLE "); sort("Quantity high to low"); filter("Existing baseline/demo inventory")
         assertRows("stock-duplicate", "stock-a"); awaitCount("Showing 2 of 5 items")
+        filter("Manually entered receipt items")
+        assertRows()
+        awaitCount("Showing 0 of 5 items")
+        search("")
+        awaitCount("Showing 1 of 5 items")
+        filter("All items")
+        awaitCount("5 items")
     }
 
     @Test fun noMatchesIsDistinctFromAnActuallyEmptyInventory() {
@@ -164,15 +202,21 @@ class InventoryBrowseInstrumentedTest {
         recordSageScreen("19-no-matches")
         onView(withId(R.id.inventory_empty_state)).check(doesNotExist())
         awaitCount("Showing 0 of 5 items")
+        captureV534("03-no-matches")
     }
 
     @Test fun emptyInventoryKeepsOriginalEmptyPanelEvenWithSearch() {
-        launch(emptyList()); search("anything")
+        launch(emptyList())
+        awaitCount("0 items")
+        search("anything")
         onView(withId(R.id.inventory_empty_state)).perform(scrollTo()).check(matches(isDisplayed()))
         onView(withText(R.string.inventory_empty_title)).check(matches(isDisplayed()))
         recordSageScreen("18-empty-inventory")
         onView(withId(R.id.inventory_no_matches)).check(doesNotExist())
-        awaitCount("Showing 0 of 0 items")
+        awaitCount("0 items")
+        onView(withId(R.id.inventory_clear_search)).perform(sageScrollTo(), click(), closeSoftKeyboard())
+        awaitCount("0 items")
+        captureV534("04-empty")
     }
 
     @Test fun sortedDuplicateNameControlsKeepExactIdsAndReorderAfterQuantityChange() {
@@ -230,8 +274,12 @@ class InventoryBrowseInstrumentedTest {
         launch(null, confirmed = true)
         search(" rice "); sort("Quantity high to low"); filter("All items")
         var before = emptyList<String>(); scenario!!.onActivity { before = rows(it) }
+        assertTrue(before.isNotEmpty() && before.size < expectedInventory.size)
+        val count = "Showing ${before.size} of ${expectedInventory.size} items"
+        awaitCount(count)
         scenario!!.recreate()
         onView(withId(R.id.inventory_search)).check(matches(withText(" rice ")))
+        awaitCount(count)
         scenario!!.onActivity {
             assertEquals(before, rows(it))
             assertEquals("Quantity high to low", ViewCompat.getStateDescription(it.findViewById<View>(R.id.inventory_sort))?.toString())
@@ -242,7 +290,7 @@ class InventoryBrowseInstrumentedTest {
     @Test fun countsArePoliteAndDebouncedRatherThanPerKeystroke() {
         launch(); val changes = AtomicInteger()
         scenario!!.onActivity { a ->
-            val count = a.findViewById<TextView>(R.id.inventory_browse_count)
+            val count = a.findViewById<TextView>(R.id.inventory_summary)
             assertEquals(View.ACCESSIBILITY_LIVE_REGION_POLITE, count.accessibilityLiveRegion)
             count.addTextChangedListener(object : android.text.TextWatcher {
                 override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
@@ -251,7 +299,7 @@ class InventoryBrowseInstrumentedTest {
             })
             val search = a.findViewById<EditText>(R.id.inventory_search)
             listOf("a", "ap", "app", "apple").forEach(search::setText)
-            assertEquals("Showing 5 of 5 items", count.text.toString())
+            assertEquals("5 items", count.text.toString())
             assertEquals(0, changes.get())
         }
         awaitCount("Showing 2 of 5 items"); assertEquals(1, changes.get())
@@ -268,6 +316,8 @@ class InventoryBrowseInstrumentedTest {
         onView(withText(R.string.app_name)).check(matches(isDisplayed()))
         search("rice")
         awaitCount("Showing 2 of 4 items")
+        assertCategoryHeadingGap()
+        captureV534("06-narrow-search")
         onView(withId(R.id.inventory_clear_search)).perform(sageScrollTo()).check(matches(isDisplayed()))
         onView(withId(R.id.inventory_sort)).perform(sageScrollTo()).check(matches(isDisplayed()))
         capture("inventory-browse-controls-narrow.png")
@@ -342,7 +392,7 @@ class InventoryBrowseInstrumentedTest {
         filter("Confirmed receipt scan items")
         assertRows(live.id)
         openSageInventoryDetails(live.id)
-        onView(withText(R.string.live_inventory_source)).perform(scrollTo()).check(matches(isDisplayed()))
+        onView(withText("Source: Scanned receipt")).check(matches(isDisplayed()))
         onView(withTagValue(equalTo("inventory-edit:" + live.id))).check(doesNotExist())
         onView(withTagValue(equalTo("inventory-delete:" + live.id))).check(doesNotExist())
         pressBack()
@@ -354,7 +404,7 @@ class InventoryBrowseInstrumentedTest {
         filter("Items added directly")
         assertRows(standalone.id)
         openSageInventoryDetails(standalone.id)
-        onView(withText(R.string.inventory_standalone_source)).perform(scrollTo()).check(matches(isDisplayed()))
+        onView(withText("Source: Direct inventory addition")).check(matches(isDisplayed()))
         onView(withTagValue(equalTo("inventory-delete:" + standalone.id))).perform(scrollTo()).check(matches(isDisplayed()))
         assertEquals(committed, committedRows())
     }
@@ -379,7 +429,9 @@ class InventoryBrowseInstrumentedTest {
         assertTrue(committedRows().isEmpty())
 
         val first = addStandaloneItem("Synthetic oats", "0")
+        awaitCount("4 items")
         val second = addStandaloneItem("Synthetic oats", "99")
+        awaitCount("5 items")
         assertNotEquals(first.id, second.id)
         assertEquals(listOf(0.toBigDecimal(), 99.toBigDecimal()), committedRows().map { it.quantity })
         filter("Items added directly")
@@ -413,6 +465,7 @@ class InventoryBrowseInstrumentedTest {
         expectedInventory = expectedInventory.filterNot { it.id == second.id }
         assertEquals(listOf(edited), committedRows())
         assertRows(first.id)
+        awaitCount("Showing 1 of 4 items")
 
         scenario!!.close()
         scenario = null
@@ -653,6 +706,29 @@ class InventoryBrowseInstrumentedTest {
         }
     }
 
+    @Test fun touchManagementDismissalRestoresAccessibilityFocusWithoutTakingKeyboardFocus() {
+        launch(); sort("Quantity low to high")
+        automatedReaderProbe("v53-touch-accessibility.json") { observe ->
+            scenario!!.onActivity { activity ->
+                val row = activity.findViewById<ViewGroup>(R.id.inventory_browse_results)
+                    .findViewWithTag<View>("stock-duplicate")
+                assertTrue(row.isInTouchMode)
+                assertTrue(row.performAccessibilityAction(
+                    android.view.accessibility.AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null))
+            }
+            openSageInventoryDetails("stock-duplicate")
+            pressBack()
+            observe("reader-focus-restored-after-touch")
+            scenario!!.onActivity { activity ->
+                val row = activity.findViewById<ViewGroup>(R.id.inventory_browse_results)
+                    .findViewWithTag<View>("stock-duplicate")
+                assertTrue(row.isAccessibilityFocused)
+                assertFalse(row.isFocused)
+                assertFalse(row.isPressed || row.isSelected || row.isActivated)
+            }
+        }
+    }
+
     /** Diagnostic automation service, not a TalkBack speech test. Focus observations are
      * retained even when they reveal a production policy gap outside this task's scope. */
     private fun automatedReaderProbe(name: String, block: ((String) -> Unit) -> Unit) {
@@ -788,7 +864,26 @@ class InventoryBrowseInstrumentedTest {
         }
         return collect(group)
     }
-    private fun awaitCount(expected: String) { await { it.findViewById<TextView>(R.id.inventory_browse_count).text.toString() == expected } }
+    private fun awaitCount(expected: String) {
+        await { it.findViewById<TextView>(R.id.inventory_summary).text.toString() == expected }
+    }
+
+    private fun assertCategoryHeadingGap() {
+        scenario!!.onActivity { activity ->
+            val searchRow = activity.findViewById<View>(R.id.inventory_search).parent.parent as View
+            val categories = activity.findViewById<View>(R.id.sage_inventory_groups)
+            val title = requireNotNull(textView(categories, activity.getString(R.string.inventory_categories)))
+            fun top(view: View) = IntArray(2).also(view::getLocationOnScreen)[1]
+            val gap = (top(title) - top(searchRow) - searchRow.height) / activity.resources.displayMetrics.density
+            assertTrue("Category heading is ${gap}dp below the search controls", gap in 11.5f..16.5f)
+        }
+    }
+
+    private fun captureV534(name: String) {
+        if (InstrumentationRegistry.getArguments().getString("sage534Screenshots") == "true") {
+            capture("sage534-$name.png")
+        }
+    }
     private fun await(predicate: (MainActivity) -> Boolean) {
         val deadline = SystemClock.uptimeMillis() + 5_000L
         while (SystemClock.uptimeMillis() < deadline) { var ok = false; scenario!!.onActivity { ok = predicate(it) }; if (ok) return; SystemClock.sleep(25) }

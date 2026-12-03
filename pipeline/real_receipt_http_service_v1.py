@@ -3,18 +3,21 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import ExitStack
 from dataclasses import dataclass, field
 from enum import Enum
 from hashlib import sha256
 from hmac import compare_digest
 from http import HTTPStatus
 from io import BytesIO
+from ipaddress import IPv4Address, IPv4Network
 import os
 from queue import Empty, Queue
 import re
 from select import select
 from socket import MSG_PEEK, socket
 from socketserver import BaseRequestHandler, TCPServer, ThreadingMixIn
+from ssl import SSLContext, SSLSocket, SSLWantReadError, SSLWantWriteError
 from struct import unpack_from
 from threading import BoundedSemaphore, Event, Lock, Thread
 from time import monotonic
@@ -44,6 +47,8 @@ _HEADER_LINE_BYTES = 2048
 _HEADER_FIELDS = 32
 _ID_BYTES = 96
 _HTTP_WORKERS = 4
+_TLS_HANDSHAKE_SECONDS = 5.0
+_LOCAL_WIFI_NETWORKS = tuple(map(IPv4Network, ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")))
 _POLL_SECONDS = 0.025
 _REQUEST_LINE = f"POST {ROUTE} HTTP/1.1".encode("ascii")
 _HEADER_NAME = re.compile(rb"[!#$%&'*+.^_`|~0-9A-Za-z-]+")
@@ -296,6 +301,20 @@ def _read_request(connection: socket, port: int, token: bytes, deadline: float, 
 
 
 def _check_peer(connection: socket, wait: float = 0.0) -> None:
+    if isinstance(connection, SSLSocket):
+        # TLS can hold decrypted bytes after the underlying socket stops being readable.
+        if not connection.pending() and not select((connection,), (), (), wait)[0]:
+            return
+        timeout = connection.gettimeout()
+        connection.setblocking(False)
+        try:
+            if connection.recv(1):
+                raise _Refusal(HTTPStatus.BAD_REQUEST)
+            raise _Disconnected
+        except (SSLWantReadError, SSLWantWriteError):
+            return
+        finally:
+            connection.settimeout(timeout)
     readable, _, _ = select((connection,), (), (), wait)
     if readable:
         if connection.recv(1, MSG_PEEK):
@@ -618,7 +637,7 @@ class ReceiptHttpService:
         finally:
             context._cancel.set()
 
-    def handle_connection(self, connection: socket, *, port: int) -> None:
+    def handle_connection(self, connection: socket, *, port: int, tls_host: bytes | None = None) -> None:
         started = monotonic()
         overall_deadline = started + self._deadlines.overall
         ingress_deadline = started + self._deadlines.ingress
@@ -627,7 +646,7 @@ class ReceiptHttpService:
                 return
             request = _read_request(connection, port, self._token, ingress_deadline,
                                     review_enabled=self._review_enabled, session=self._session,
-                                    overall_deadline=overall_deadline, allowed_host=self._allowed_host)
+                                    overall_deadline=overall_deadline, allowed_host=tls_host or self._allowed_host)
             _check_peer(connection)
             if self._session is not None and not self._session.is_active():
                 raise _Refusal(HTTPStatus.SERVICE_UNAVAILABLE)
@@ -665,15 +684,24 @@ class ReceiptHttpService:
 
 class _ConnectionHandler(BaseRequestHandler):
     def handle(self) -> None:
-        self.server.service.handle_connection(self.request, port=self.server.server_address[1])
+        server = self.server
+        host, port = server.server_address
+        if server.tls is None:
+            server.service.handle_connection(self.request, port=port)
+            return
+        self.request.settimeout(_TLS_HANDSHAKE_SECONDS)
+        with server.tls.wrap_socket(self.request, server_side=True) as connection:
+            server.service.handle_connection(connection, port=port, tls_host=host.encode("ascii"))
 
 
 class _DevelopmentServer(ThreadingMixIn, TCPServer):
-    def __init__(self, port: int, service: ReceiptHttpService, *, active=None) -> None:
+    def __init__(self, port: int, service: ReceiptHttpService, *, active=None,
+                 host: str = "127.0.0.1", tls: SSLContext | None = None) -> None:
         self.service = service
+        self.tls = tls
         self._active_session = active
         self._connections = BoundedSemaphore(_HTTP_WORKERS)
-        super().__init__(("127.0.0.1", port), _ConnectionHandler)
+        super().__init__((host, port), _ConnectionHandler)
 
     def verify_request(self, request, client_address) -> bool:
         return self._active_session is None or self._active_session()
@@ -709,17 +737,37 @@ def serve_development(service: ReceiptHttpService, *, port: int = DEFAULT_PORT) 
             service.stop()
 
 
-def serve_bounded(service: ReceiptHttpService, *, active, revoke, on_bound) -> str:
-    """Serve only the fixed loopback origin while the checked session is active."""
+def wifi_address(host: str) -> str:
+    """Accept only an explicit RFC 1918 IPv4 address for the companion Wi-Fi listener."""
+    address = IPv4Address(host)
+    if not any(address in network for network in _LOCAL_WIFI_NETWORKS):
+        raise ValueError("Choose the computer's private IPv4 address for Wi-Fi.")
+    return str(address)
+
+
+def serve_bounded(service: ReceiptHttpService, *, active, revoke, on_bound,
+                  wifi: tuple[str, SSLContext] | None = None) -> str:
+    """Serve loopback and optionally a TLS-only local Wi-Fi origin through the same processor."""
     if not active():
         raise ValueError("Inactive session")
-    with _DevelopmentServer(DEFAULT_PORT, service, active=active) as server:
-        server.timeout = 0.2
+    with ExitStack() as stack:
+        loopback = stack.enter_context(_DevelopmentServer(DEFAULT_PORT, service, active=active))
+        listeners = [loopback]
+        if wifi is not None:
+            host, tls = wifi
+            if not isinstance(tls, SSLContext):
+                raise ValueError("Wi-Fi requires TLS.")
+            listeners.append(stack.enter_context(
+                _DevelopmentServer(DEFAULT_PORT, service, active=active, host=wifi_address(host), tls=tls),
+            ))
+        for server in listeners:
+            server.timeout = 0
         try:
             if active():
-                on_bound(server.server_address)
+                on_bound(loopback.server_address)
             while active():
-                server.handle_request()
+                for server in select(listeners, (), (), 0.2)[0]:
+                    server.handle_request()
         except KeyboardInterrupt:
             return "OPERATOR_STOP"
         finally:

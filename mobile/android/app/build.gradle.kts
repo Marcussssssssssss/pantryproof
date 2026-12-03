@@ -48,12 +48,21 @@ android {
             manifestPlaceholders["t09NetworkSecurityConfig"] =
                 if (t09UsbLoopback) "@xml/t09_usb_network_security_config" else "@xml/t09_network_security_config"
         }
+
+        create("usbFixture") {
+            initWith(getByName("debug"))
+            applicationIdSuffix = ".usbfixture"
+        }
     }
 
     if (gradle.startParameter.projectProperties["s04FakeInstrumentation"] == "true") {
         testBuildType = "s04Fake"
     } else if (gradle.startParameter.projectProperties["t09LiveInstrumentation"] == "true") {
         testBuildType = "t09Live"
+    } else if (gradle.startParameter.projectProperties["usbFixtureInstrumentation"] == "true") {
+        testBuildType = "usbFixture"
+    } else if (gradle.startParameter.projectProperties["releaseInstrumentation"] == "true") {
+        testBuildType = "release"
     }
 
     compileOptions {

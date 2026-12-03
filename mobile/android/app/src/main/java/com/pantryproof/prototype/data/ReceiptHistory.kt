@@ -7,6 +7,14 @@ import java.time.YearMonth
 import org.json.JSONArray
 import org.json.JSONObject
 
+internal enum class PurchaseSource(val code: String) {
+    SCANNED("scanned"), MANUAL("manual");
+
+    companion object {
+        fun fromCode(code: String) = entries.firstOrNull { it.code == code }
+    }
+}
+
 internal enum class ReceiptConfirmationMode { INVENTORY_ONLY, INVENTORY_AND_RECEIPT }
 
 internal data class PurchasedRow(
@@ -34,11 +42,22 @@ internal data class PurchaseRecord(
     val evidenceFile: String? = null,
     val originalFile: String? = null,
     val fieldAudit: List<ApprovedField> = emptyList(),
+    val source: PurchaseSource = PurchaseSource.SCANNED,
+    val arithmeticAcknowledged: Boolean = false,
+    val rowAudit: List<ReceiptRowAudit> = emptyList(),
 ) {
     fun json() = JSONObject().put("confirmationId", confirmationId).put("store", store).put("date", date.toString())
         .put("total", total.toPlainString()).put("rows", JSONArray(rows.map(PurchasedRow::json)))
         .put("evidence", evidenceFile ?: JSONObject.NULL).put("original", originalFile ?: JSONObject.NULL)
         .put("fieldAudit", JSONArray(fieldAudit.map(ApprovedField::json)))
+        .apply {
+            // Keep the pre-existing scanned representation and ledger fingerprints byte-compatible.
+            if (source == PurchaseSource.MANUAL) {
+                put("source", source.code)
+                put("arithmeticAcknowledged", arithmeticAcknowledged)
+            }
+            if (rowAudit.isNotEmpty()) put("rowAudit", JSONArray(rowAudit.map(ReceiptRowAudit::json)))
+        }
 
     companion object {
         fun read(j: JSONObject): PurchaseRecord = PurchaseRecord(
@@ -50,6 +69,9 @@ internal data class PurchaseRecord(
                     it.getString("lineTotal").toBigDecimal())
             },
             j.textOrNull("evidence"), j.textOrNull("original"), j.getJSONArray("fieldAudit").objects().map(ApprovedField::read),
+            if (j.has("source")) requireNotNull(PurchaseSource.fromCode(j.get("source") as String)) else PurchaseSource.SCANNED,
+            if (j.has("arithmeticAcknowledged")) j.get("arithmeticAcknowledged") as Boolean else false,
+            j.optJSONArray("rowAudit")?.objects()?.map(ReceiptRowAudit::read).orEmpty(),
         )
     }
 }
@@ -64,7 +86,9 @@ internal data class ReceiptConfirmation(
     val history: PurchaseRecord?,
     val keepOriginal: Boolean,
     val incompleteAcknowledged: Boolean,
-    val evidenceDigest: String,
+    val evidenceDigest: String?,
+    val originalDigest: String? = null,
+    val rowAudit: List<ReceiptRowAudit> = emptyList(),
 ) {
     fun fingerprint(): String {
         val payload = JSONObject()
@@ -73,6 +97,9 @@ internal data class ReceiptConfirmation(
             .put("stock", JSONArray(stock.map {
                 JSONObject().put("id", it.id).put("description", it.name)
                     .put("quantity", it.quantity.toPlainString()).put("unit", it.unit.code)
+                    .apply {
+                        if (history?.source == PurchaseSource.MANUAL) put("category", it.household.category.code)
+                    }
             }))
             .put("decisions", JSONArray(decisions.map { (row, included) -> JSONArray(listOf(row, included)) }))
             .put("approvals", JSONArray(fieldAudit.map(ApprovedField::json)))
@@ -80,7 +107,21 @@ internal data class ReceiptConfirmation(
             .put("keepOriginal", keepOriginal)
             .put("incompleteAcknowledged", incompleteAcknowledged)
             .put("evidenceDigest", evidenceDigest)
+            .apply { originalDigest?.let { put("originalDigest", it) } }
+            .apply { if (rowAudit.isNotEmpty()) put("rowAudit", JSONArray(rowAudit.map(ReceiptRowAudit::json))) }
         return sha256(payload.toString().encodeToByteArray())
+    }
+}
+
+internal data class ReceiptRowAudit(val id: String, val action: Action, val includedInInventory: Boolean?) {
+    enum class Action { RETAINED, ADDED, REMOVED }
+
+    fun json() = JSONObject().put("id", id).put("action", action.name)
+        .put("includedInInventory", includedInInventory ?: JSONObject.NULL)
+
+    companion object {
+        fun read(j: JSONObject) = ReceiptRowAudit(j.getString("id"), Action.valueOf(j.getString("action")),
+            if (j.isNull("includedInInventory")) null else j.getBoolean("includedInInventory"))
     }
 }
 

@@ -1,8 +1,11 @@
 package com.pantryproof.prototype
 
+import android.os.SystemClock
 import android.widget.EditText
+import androidx.lifecycle.Lifecycle
 import androidx.test.espresso.Espresso.onView
 import androidx.test.espresso.Espresso.pressBack
+import androidx.test.espresso.Espresso.pressBackUnconditionally
 import androidx.test.espresso.action.ViewActions.click
 import androidx.test.espresso.action.ViewActions.closeSoftKeyboard
 import androidx.test.espresso.action.ViewActions.replaceText
@@ -20,6 +23,7 @@ import androidx.test.espresso.matcher.ViewMatchers.withText
 import androidx.test.ext.junit.rules.ActivityScenarioRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Rule
 import org.hamcrest.Matchers.containsString
@@ -49,9 +53,13 @@ class PantryProofWorkflowInstrumentedTest {
         onView(withId(R.id.review_view_inventory)).perform(sageScrollTo(), click())
         onView(withId(R.id.screen_inventory)).check(matches(isDisplayed()))
 
-        pressBack()
-        onView(withId(R.id.screen_review)).check(matches(isDisplayed()))
-        onView(withId(R.id.review_success)).check(matches(isDisplayed()))
+        val scenario = activityRule.scenario
+        pressBackUnconditionally()
+        val deadline = SystemClock.uptimeMillis() + 5_000
+        while (scenario.state != Lifecycle.State.DESTROYED && SystemClock.uptimeMillis() < deadline) {
+            SystemClock.sleep(50)
+        }
+        assertEquals(Lifecycle.State.DESTROYED, scenario.state)
     }
 
     @Test

@@ -43,6 +43,7 @@ internal class ReceiptProcessingLifecycle(
             TIMEOUT,
             EXECUTION_FAILURE,
             PROTOCOL_FAILURE,
+            COMPANION_TRUST_FAILURE,
             IMAGE_LIMIT,
         }
         data class HttpRefusal(val status: Int) : Outcome
@@ -209,6 +210,10 @@ internal class ReceiptProcessingLifecycle(
                 ReceiptProcessingDelivery.ProtocolFailure -> {
                     coordinator.cancel(attempt)
                     Outcome.LocalFailure.PROTOCOL_FAILURE
+                }
+                ReceiptProcessingDelivery.CompanionTrustFailure -> {
+                    coordinator.cancel(attempt)
+                    Outcome.LocalFailure.COMPANION_TRUST_FAILURE
                 }
                 ReceiptProcessingDelivery.ImageLimit -> {
                     coordinator.cancel(attempt)

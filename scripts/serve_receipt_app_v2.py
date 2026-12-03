@@ -1,8 +1,11 @@
-"""Serve the local receipt app with the fitted full-arm PT1 verification profile."""
+"""Run the authenticated PantryProof companion."""
 
+import argparse
+from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 import os
 from pathlib import Path
+from ssl import PROTOCOL_TLS_SERVER, SSLContext, TLSVersion
 import sys
 from threading import Event
 
@@ -57,25 +60,93 @@ def _report_attempt(attempt):
 
 def _announce_ready(address):
     print(f"PANTRYPROOF_COMPANION_READY http://{address[0]}:{address[1]} "
-          "(authenticated; Proposed V2 full-pt1-conservative-v1)", flush=True)
+          "(authenticated; Price-Verified Self-Correction Pipeline)", flush=True)
 
 
-def main():
-    refused = "Configure a valid 64-character lowercase hexadecimal companion credential."
+def wifi_identity(path: Path, token: bytes) -> tuple[SSLContext, str, bool]:
+    """Keep one encrypted TLS identity and pin its exact leaf certificate."""
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
+
+    password = sha256(b"PantryProof companion TLS key\0" + token).hexdigest().encode("ascii")
+    now = datetime.now(timezone.utc)
+    created = not path.exists()
+    if created:
+        key = ec.generate_private_key(ec.SECP256R1())
+        name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "PantryProof Companion")])
+        cert = (x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(key.public_key())
+                .serial_number(x509.random_serial_number()).not_valid_before(now - timedelta(days=1))
+                .not_valid_after(now + timedelta(days=1825))
+                .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
+                .add_extension(x509.ExtendedKeyUsage([ExtendedKeyUsageOID.SERVER_AUTH]), critical=False)
+                .sign(key, hashes.SHA256()))
+        payload = cert.public_bytes(serialization.Encoding.PEM) + key.private_bytes(
+            serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+            serialization.BestAvailableEncryption(password),
+        )
+        identity_file = path.open("xb")
+        try:
+            with identity_file:
+                identity_file.write(payload)
+                identity_file.flush()
+                os.fsync(identity_file.fileno())
+        except OSError:
+            path.unlink(missing_ok=True)
+            raise
+    else:
+        cert = x509.load_pem_x509_certificate(path.read_bytes())
+    if not cert.not_valid_before_utc <= now <= cert.not_valid_after_utc:
+        raise ValueError("Wi-Fi certificate has expired or is not yet valid.")
+    tls = SSLContext(PROTOCOL_TLS_SERVER)
+    tls.minimum_version = TLSVersion.TLSv1_2
+    tls.load_cert_chain(path, password=password)
+    return tls, cert.fingerprint(hashes.SHA256()).hex(), created
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--wifi-address")
+    parser.add_argument("--wifi-identity", type=Path)
+    parser.add_argument("--show-wifi-pairing", action="store_true")
+    args = parser.parse_args(argv)
+    if bool(args.wifi_address) != bool(args.wifi_identity):
+        parser.error("Wi-Fi requires an address and a TLS identity path.")
+    refused = "Configure a valid PantryProof pairing credential."
     try:
         token = os.environ.pop(backend.http.TOKEN_ENV, "").encode("ascii")
         if not backend._TOKEN.fullmatch(token):
             raise ValueError("Missing bearer token")
-        refused = "The pinned Proposed V2 profile or PriceCatcher resource could not be loaded."
+        wifi = None
+        pin = None
+        show_wifi_pairing = args.show_wifi_pairing
+        if args.wifi_address:
+            refused = "The Wi-Fi identity could not be loaded. Check the private IPv4 address and saved pairing."
+            address = backend.http.wifi_address(args.wifi_address)
+            tls, pin, created = wifi_identity(args.wifi_identity, token)
+            wifi = address, tls
+            show_wifi_pairing |= created
+        refused = "The Price-Verified Self-Correction Pipeline or PriceCatcher resource could not be loaded."
         method = configured_proposed_method()
         refused = "The pinned Python environment or local PP-OCRv6 models could not be loaded."
         provider, _ = configured_backend(application_development=True)
-        refused = "Companion listener failed. Check that TCP port 8765 is free and retry."
+        refused = "The companion could not listen on port 8765. Check the port and the computer's Wi-Fi IPv4 address."
         active = Event()
         active.set()
+
+        def announce(address):
+            _announce_ready(address)
+            if wifi:
+                url = f"https://{wifi[0]}:{backend.http.DEFAULT_PORT}"
+                print(f"Wi-Fi companion address  {url}", flush=True)
+                if show_wifi_pairing:
+                    print(f"Wi-Fi pairing  {url} {pin} {token.decode('ascii')}", flush=True)
+
         with receipt_service(provider, method, token, attempt_observer=_report_attempt,
                              request_admission=_report_admission) as service:
-            backend.http.serve_bounded(service, active=active.is_set, revoke=active.clear, on_bound=_announce_ready)
+            backend.http.serve_bounded(service, active=active.is_set, revoke=active.clear,
+                                       on_bound=announce, wifi=wifi)
     except KeyboardInterrupt:
         return 130
     except Exception:

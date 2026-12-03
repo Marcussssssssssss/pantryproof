@@ -23,6 +23,7 @@ import androidx.test.espresso.matcher.ViewMatchers.withId
 import androidx.test.espresso.matcher.ViewMatchers.withText
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.pantryproof.prototype.data.CompanionPairingStore
 import com.pantryproof.prototype.data.T09ProcessingConfig
 import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
@@ -62,8 +63,8 @@ class LiveReceiptPreviewInstrumentedTest {
             val capture = FutureTask { captureRequest(companion, token) }
             // Only the fixture server listens here. The app still uses its normal T09 client.
             Thread(capture, "test-receipt-companion").apply { isDaemon = true }.start()
-            withSelectedImage {
-                T09ProcessingConfig.configure("http", T09ProcessingConfig.HOST, T09ProcessingConfig.PORT, token)
+            withSelectedImage { pairing ->
+                assertTrue(pairing.save(checkNotNull(T09ProcessingConfig.Pairing.parse(token))))
                 onView(withId(R.id.preview_process_selected)).perform(sageScrollTo(), click())
                 capture.get(15, TimeUnit.SECONDS)
                 onView(withText("Receipt processing · HTTP 503")).check(matches(isDisplayed()))
@@ -72,14 +73,15 @@ class LiveReceiptPreviewInstrumentedTest {
         }
     }
 
-    private fun withSelectedImage(action: () -> Unit) {
+    private fun withSelectedImage(action: (CompanionPairingStore) -> Unit) {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val pairing = CompanionPairingStore(context)
         val source = File.createTempFile("receipt-preview-test-", ".png", context.cacheDir)
         val bitmap = Bitmap.createBitmap(57, 89, Bitmap.Config.ARGB_8888)
         try {
             bitmap.eraseColor(Color.RED)
             source.outputStream().use { assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
-            T09ProcessingConfig.clear()
+            assertTrue(pairing.forget())
             Intents.init()
             try {
                 val picker = if (Build.VERSION.SDK_INT >= 33) MediaStore.ACTION_PICK_IMAGES else Intent.ACTION_OPEN_DOCUMENT
@@ -91,11 +93,11 @@ class LiveReceiptPreviewInstrumentedTest {
                     onView(withId(R.id.add_import_image)).perform(scrollTo(), click())
                     onView(withId(R.id.preview_process_selected)).check(matches(withText(R.string.t09_processing_action)))
                     onView(withText(R.string.selected_processing_action)).check(doesNotExist())
-                    action()
+                    action(pairing)
                 }
             } finally {
                 Intents.release()
-                T09ProcessingConfig.clear()
+                assertTrue(pairing.forget())
             }
         } finally {
             bitmap.recycle()

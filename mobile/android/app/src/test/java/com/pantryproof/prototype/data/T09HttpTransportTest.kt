@@ -26,29 +26,31 @@ import org.junit.Test
 class T09HttpTransportTest {
     private val testToken = "a".repeat(64)
 
-    @Test fun approvedOriginAndCredentialAreExplicitAndProcessLocal() {
-        T09ProcessingConfig.clear()
-        try {
-            assertFalse(T09ProcessingConfig.isConfigured())
-            assertTrue(T09ProcessingConfig.isCapable("com.pantryproof.prototype.t09live"))
-            assertFalse(T09ProcessingConfig.isCapable("com.pantryproof.prototype"))
-            assertFalse(T09ProcessingConfig.isCapable("com.pantryproof.prototype.s04fake"))
-            val host = T09ProcessingConfig.HOST
-            val otherHost = if (host == "127.0.0.1") "10.0.2.2" else "127.0.0.1"
-            assertThrows(IllegalArgumentException::class.java) { T09ProcessingConfig.configure("https", host, 8765, testToken) }
-            assertThrows(IllegalArgumentException::class.java) { T09ProcessingConfig.configure("http", otherHost, 8765, testToken) }
-            assertThrows(IllegalArgumentException::class.java) { T09ProcessingConfig.configure("http", host, 8766, testToken) }
-            assertThrows(IllegalArgumentException::class.java) { T09ProcessingConfig.configure("http", host, 8765, "fake\r\nInjected") }
-            assertThrows(IllegalArgumentException::class.java) { T09ProcessingConfig.configure("http", host, 8765, "") }
-            T09ProcessingConfig.configure("http", host, 8765, testToken)
-            val configured = checkNotNull(T09ProcessingConfig.take())
-            assertEquals(testToken, configured.credential())
-            assertNull(T09ProcessingConfig.take())
-            configured.clear()
-            assertNull(configured.credential())
-        } finally {
-            T09ProcessingConfig.clear()
+    @Test fun pairingOnlyAllowsLoopbackOrPinnedPrivateWifi() {
+        assertTrue(T09ProcessingConfig.isCapable("com.pantryproof.prototype.t09live"))
+        assertFalse(T09ProcessingConfig.isCapable("com.pantryproof.prototype"))
+        assertFalse(T09ProcessingConfig.isCapable("com.pantryproof.prototype.s04fake"))
+        val pin = "b".repeat(64)
+        val usb = checkNotNull(T09ProcessingConfig.Pairing.parse(testToken))
+        assertEquals(T09ProcessingConfig.HOST, usb.session().host)
+        assertNull(usb.session().certificatePin)
+        val setup = "https://192.168.1.8:8765 $pin $testToken"
+        val wifi = checkNotNull(T09ProcessingConfig.Pairing.parse(setup))
+        assertEquals(setup, wifi.encode())
+        assertEquals("192.168.1.8", wifi.session().address().hostAddress)
+        assertEquals(pin, wifi.session().certificatePin)
+        assertEquals(testToken, wifi.use(T09ProcessingConfig.Connection.USB).session().credential())
+        assertEquals(setup, T09ProcessingConfig.Pairing.parse(testToken, wifi)?.encode())
+        listOf("http://192.168.1.8:8765", "https://203.0.113.5:8765", "https://192.168.1.8:8766",
+            "https://localhost:8765", "https://192.168.01.8:8765", "https://192.168.1.8:8765/path").forEach {
+            assertNull(T09ProcessingConfig.Pairing.parse("$it $pin $testToken"))
         }
+        assertNull(T09ProcessingConfig.Pairing.parse("https://192.168.1.8:8765 $testToken"))
+        assertNull(T09ProcessingConfig.Pairing.parse("$setup\r\nInjected"))
+        val configured = wifi.session()
+        configured.clear()
+        assertNull(configured.credential())
+        assertEquals(testToken, wifi.session().credential())
     }
 
     @Test fun sendsExactRequestAndPreservesResponseBytesForLiveValidation() {

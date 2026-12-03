@@ -18,6 +18,9 @@ import com.pantryproof.prototype.contract.v1.PresentationConsumerContext
 import com.pantryproof.prototype.contract.v1.PresentationConsumerMode
 import com.pantryproof.prototype.contract.v1.ReceiptPresentationResult
 import com.pantryproof.prototype.contract.v1.ReceiptPresentationV1Decoder
+import com.pantryproof.prototype.data.InventoryCategory
+import com.pantryproof.prototype.data.InventoryItem
+import com.pantryproof.prototype.data.InventoryMetadata
 import com.pantryproof.prototype.data.InventoryUnit
 import com.pantryproof.prototype.data.M3eReceiptPresentationAdapter
 import com.pantryproof.prototype.data.ManualInventoryStore
@@ -27,6 +30,7 @@ import com.pantryproof.prototype.data.ReceiptConfirmation
 import com.pantryproof.prototype.data.ReceiptPresentationUiResult
 import com.pantryproof.prototype.data.ReceiptProcessingLifecycle
 import com.pantryproof.prototype.data.ReceiptProcessingRequest
+import com.pantryproof.prototype.data.ReceiptRowAudit
 import com.pantryproof.prototype.data.receiptHistoryMonths
 import com.pantryproof.prototype.image.CropEdge
 import com.pantryproof.prototype.image.PreparedReceiptImage
@@ -50,6 +54,64 @@ class ReceiptReviewPersistenceInstrumentedTest {
     private val instrumentation get() = InstrumentationRegistry.getInstrumentation()
     private val context get() = instrumentation.targetContext
     private val today = LocalDate.of(2026, 11, 28)
+
+    @Test fun rowCorrectionsPreserveEvidenceAndSeparateReceiptFromInventory() {
+        val directory = Files.createTempDirectory(context.cacheDir.toPath(), "receipt-row-review-")
+        try {
+            val path = directory.resolve("manual-inventory.json")
+            val store = ManualInventoryStore(path)
+            val state = PantryUiState(MockReceiptPresentationSource(), store, today = { today })
+            val (draft, evidence) = fixture("13-exact-weighted-quantity", liveDouble = true)
+            val extracted = draft.items.single()
+            assertTrue(draft.remove(extracted))
+            assertEquals(listOf(extracted), draft.removed)
+            assertTrue(draft.restore(extracted))
+            assertEquals(listOf(extracted), draft.items)
+            assertTrue(draft.remove(extracted))
+            assertTrue(draft.bulkOffer(today).offers.none { offer -> extracted.allFields.any { it.original.id == offer.fieldId } })
+
+            val invalid = draft.addPurchasedItem("Bananas", "0", "", "4.00", today)
+            assertTrue(invalid is LiveReceiptReviewDraft.AddedItem.Invalid)
+            assertTrue(draft.items.isEmpty())
+            val bananas = (draft.addPurchasedItem("Bananas", "2", "", "4.00", today)
+                as LiveReceiptReviewDraft.AddedItem.Ready).item
+            val soap = (draft.addPurchasedItem("Dish soap", "1", "3.50", "3.50", today)
+                as LiveReceiptReviewDraft.AddedItem.Ready).item
+            assertFalse(soap.selected)
+            assertTrue(bananas.description.edit("Ripe bananas", today))
+            assertTrue(draft.receiptTotal.edit("7.50", today))
+
+            val receiptOnly = approved(draft, ReceiptConfirmationMode.INVENTORY_AND_RECEIPT)
+            assertTrue(receiptOnly.stock.isEmpty())
+            assertEquals(2, receiptOnly.history!!.rows.size)
+            bananas.selected = true
+            bananas.inventoryUnit = InventoryUnit.EACH
+            assertEquals(ManualInventoryStore.Commit.CONFLICT, state.commitReview(draft, receiptOnly, null))
+            val combined = approved(draft, ReceiptConfirmationMode.INVENTORY_AND_RECEIPT)
+            assertEquals(ManualInventoryStore.Commit.COMMITTED, state.commitReview(draft, combined, null))
+
+            val reopened = ManualInventoryStore(path)
+            val saved = reopened.history()!!.single()
+            assertEquals(listOf("Ripe bananas"), reopened.load()!!.map { it.name })
+            assertEquals(listOf("Ripe bananas", "Dish soap"), saved.rows.map { it.description })
+            assertEquals(listOf(true, false), saved.rows.map { it.included })
+            assertEquals("7.50", saved.total.toPlainString())
+            assertEquals(listOf(
+                ReceiptRowAudit(extracted.rowId, ReceiptRowAudit.Action.REMOVED, null),
+                ReceiptRowAudit(bananas.rowId, ReceiptRowAudit.Action.ADDED, true),
+                ReceiptRowAudit(soap.rowId, ReceiptRowAudit.Action.ADDED, false),
+            ), saved.rowAudit)
+            assertEquals("USER", saved.fieldAudit.single { it.id == draft.receiptTotal.original.id }.source)
+            assertArrayEquals(evidence, Files.readAllBytes(directory.resolve(saved.evidenceFile!!)))
+
+            val receiptOnlyStore = ManualInventoryStore(directory.resolve("receipt-only.json"))
+            assertEquals(ManualInventoryStore.Commit.COMMITTED, receiptOnlyStore.commit(receiptOnly, evidence, null))
+            assertTrue(receiptOnlyStore.load()!!.isEmpty())
+            assertTrue(receiptOnlyStore.history()!!.single().rows.none { it.included })
+        } finally {
+            directory.toFile().deleteRecursively()
+        }
+    }
 
     @Test fun atomicHistoryRollbackReplayRetentionAndDeletion() {
         val directory = Files.createTempDirectory(context.cacheDir.toPath(), "task06-")
@@ -266,13 +328,18 @@ class ReceiptReviewPersistenceInstrumentedTest {
             onView(withText("Confirm inventory and save receipt")).check(matches(isDisplayed()))
             screenshot("confirmation")
         }
-        assertEquals(ManualInventoryStore.Commit.COMMITTED, store.commit(plan, fixture.bytes, null))
-        assertTrue(store.acknowledge(setOf(plan.identity)))
+        val seeded = InventoryItem("manual-inventory-v532-scan-seed", "Fixture beans", 1, ManualInventoryStore.STANDALONE_ROW_STATE)
+            .copy(household = InventoryMetadata(InventoryCategory.DRY_FOOD))
+        assertNotNull(store.update { it + seeded })
         try {
+            assertEquals(ManualInventoryStore.Commit.COMMITTED, store.commit(plan, fixture.bytes, null))
+            assertTrue(store.acknowledge(setOf(plan.identity)))
             ActivityScenario.launch<MainActivity>(launchIntent).use {
-                val group = context.resources.getStringArray(R.array.v5_inventory_group_labels)[InventoryBrowseProjection.Source.LIVE.ordinal]
+                val group = context.getString(R.string.category_uncategorized)
                 onView(withText(group)).perform(sageScrollTo(), click())
                 onView(withText("0.750 kg")).perform(sageScrollTo()).check(matches(isDisplayed()))
+                onView(withText(R.string.category_dry_food)).perform(sageScrollTo()).check(matches(isDisplayed()))
+                assertEquals(listOf(seeded) + plan.stock, store.load())
                 screenshot("weighted-inventory")
                 onView(withId(R.id.receipt_history)).perform(click())
                 onView(withText("Receipt History")).check(matches(isDisplayed()))
@@ -292,7 +359,8 @@ class ReceiptReviewPersistenceInstrumentedTest {
             if (store.history()!!.any { it.confirmationId == plan.identity }) {
                 assertTrue(store.deleteHistory(plan.identity))
             }
-            assertNotNull(store.update { it.filterNot { row -> row.id in plan.stock.map { item -> item.id } } })
+            val fixtureIds = plan.stock.map { it.id } + seeded.id
+            assertNotNull(store.update { it.filterNot { row -> row.id in fixtureIds } })
         }
     }
 
