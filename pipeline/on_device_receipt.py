@@ -20,6 +20,7 @@ from pipeline.proposed.receipt_resources_v1 import PriceDiscrepancyRule, decode_
 
 _PROFILE_SHA256 = "2b0b81d85107b068c88ed05caae3f69a82fe546b378e44514805a439b8d7aaaf"
 _RESOURCE_PATH = "resources/receipt_pricecatcher_kl_v1.json"
+_TERMINOLOGY_SHA256 = "47f224c9a020cfa31f5692f3289f14e5080638ab777a2683900ca3beda18dda6"
 _MAX_PROFILE_BYTES = 65_536
 _MAX_RESOURCE_BYTES = 65_536
 _MAX_RECOGNITION_JSON = 512 * 1024
@@ -64,6 +65,12 @@ def _load_application_method(profile: bytes, resources: bytes) -> OperationalRec
         ReceiptMethodConfig(**{**config, "confidence_floor": Decimal(config["confidence_floor"])}),
         decode_frozen_receipt_verification(packet["verification"]),
     )
+
+
+def load_review_terminology(raw: bytes):
+    if sha256(raw).hexdigest() != _TERMINOLOGY_SHA256:
+        raise ValueError("Application terminology identity refused.")
+    return decode_receipt_resources(raw, discrepancy_rule=None).terminology
 
 
 def _unique_members(pairs: list[tuple[str, object]]) -> dict:
@@ -140,13 +147,24 @@ class _PreparedReceiptRequest:
 class ReceiptReviewRuntime:
     """Reusable, network-free bridge to the fitted receipt verification pipeline."""
 
-    def __init__(self, profile: bytes, resources: bytes) -> None:
-        self._method = _load_application_method(profile, resources)
+    def __init__(self, profile: bytes, resources: bytes, terminology: bytes | None = None) -> None:
+        self._method = None
+        self._reconstruction = None
+        self._terminology = None
+        if terminology is None:
+            self._method = _load_application_method(profile, resources)
+        else:
+            from pipeline.proposed.row_repair_runtime import RowRepairRuntime
+
+            self._reconstruction = RowRepairRuntime.from_bytes(profile, resources)
+            self._terminology = load_review_terminology(terminology)
 
     @classmethod
-    def from_base64(cls, profile_b64: str, resources_b64: str) -> "ReceiptReviewRuntime":
+    def from_base64(cls, profile_b64: str, resources_b64: str,
+                    terminology_b64: str | None = None) -> "ReceiptReviewRuntime":
+        terminology = None if terminology_b64 is None else _decode_asset(terminology_b64, _MAX_RESOURCE_BYTES)
         return cls(_decode_asset(profile_b64, _MAX_PROFILE_BYTES),
-                   _decode_asset(resources_b64, _MAX_RESOURCE_BYTES))
+                   _decode_asset(resources_b64, 2 * 1024 * 1024), terminology)
 
     def process_base64(self, png_b64: str, request_id: str, image_id: str,
                        recognition_json: str, cancelled=None, budget_ms: int = 120_000) -> bytes:
@@ -170,6 +188,7 @@ class ReceiptReviewRuntime:
         runtime = backend.LocalImageRuntimeApprovalV0(recognize, backend.LOCAL_IMAGE_SOURCE_SYSTEM)
         processor = backend.LocalImageReceiptProcessorV0(
             gate_policy=gate.GROCERY_LIVE_GATE_V1, runtime=runtime, proposed_method=self._method,
+            reconstruction=self._reconstruction, review_terminology=self._terminology,
         )
         if not _PROCESSING_LOCK.acquire(blocking=False):
             raise backend.LocalImageProcessingRefusal("NATIVE_EXECUTOR_BUSY")

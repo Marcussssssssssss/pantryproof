@@ -36,6 +36,8 @@ from pipeline.real_receipt_http_service_v1 import (
 
 if TYPE_CHECKING:
     from pipeline.operational_receipt_method_v1 import OperationalReceiptMethodV1
+    from pipeline.proposed.receipt_resources_v1 import TerminologySnapshot
+    from pipeline.proposed.row_repair_runtime import RowRepairRuntime
     from pipeline.proposed.purchase_date_correction_v0 import PurchaseDateCorrectionResultV0
 
 
@@ -356,9 +358,12 @@ class LocalImageReceiptProcessorV0:
     correction_observer: Callable[["PurchaseDateCorrectionResultV0"], None] | None = None
     proposed_method: "OperationalReceiptMethodV1 | None" = None
     attempt_observer: Callable[[RetainedLocalImageAttemptV0], None] | None = None
+    reconstruction: "RowRepairRuntime | None" = None
+    review_terminology: "TerminologySnapshot | None" = None
 
     def __post_init__(self) -> None:
-        if self.proposed_method is not None and self.enable_purchase_date_correction:
+        if sum((self.proposed_method is not None, self.reconstruction is not None,
+                self.enable_purchase_date_correction)) > 1:
             raise ValueError("Select one receipt correction method.")
 
     def __call__(self, request: AdmittedImageRequestV0, processing_context) -> bytes:
@@ -370,7 +375,7 @@ class LocalImageReceiptProcessorV0:
         if (
             type(runtime) is not LocalImageRuntimeApprovalV0 or runtime is not approved_runtime
             or runtime.source_system != LOCAL_IMAGE_SOURCE_SYSTEM or not callable(runtime.provider)
-            or (prototype and self.proposed_method is None)
+            or (prototype and self.proposed_method is None and self.reconstruction is None)
         ):
             raise LocalImageProcessingRefusal("PROCESSOR_UNAVAILABLE")
         try:
@@ -384,13 +389,14 @@ class LocalImageReceiptProcessorV0:
         dimensions = unpack_from(">II", reserved.encoded_image, 16)
         project = project_retained_local_image_presentation_v1
         if getattr(request, "response_schema", None) == REVIEW_SCHEMA:
-            if self.proposed_method is None or not prototype:
+            if (self.proposed_method is None and self.reconstruction is None) or not prototype:
                 raise LocalImageProcessingRefusal("PROCESSOR_UNAVAILABLE")
             from functools import partial
             from pipeline.presentation_v1.review_projection import project_retained_local_image_review_v1
 
             project = partial(project_retained_local_image_review_v1,
-                              method=self.proposed_method, expected_dimensions=dimensions)
+                              method=self.proposed_method, expected_dimensions=dimensions,
+                              reconstruction_terminology=self.review_terminology)
         attempt = RetainedLocalImageAttemptV0(context.request_id, context.image_id)
         failure = LocalImageFailureV0.OCR_ENGINE_FAILURE
         recognition = None
@@ -447,14 +453,26 @@ class LocalImageReceiptProcessorV0:
             _checkpoint(budget)
 
             failure = LocalImageFailureV0.EXTRACTION_ENGINE_FAILURE
-            b2_result = extract_b2(evidence)
+            if self.reconstruction is None:
+                b2_result = extract_b2(evidence)
+            else:
+                from pipeline.proposed.row_repair_runtime import extract_reconstruction_baseline
+
+                b2_result = extract_reconstruction_baseline(evidence)
             _require_b2_source(b2_result, evidence)
             attempt = replace(attempt, b2_result=b2_result)
             _checkpoint(budget)
 
             failure = LocalImageFailureV0.PRESENTATION_PROJECTION_FAILURE
             if b2_result.receipt_output is not None:
-                if self.proposed_method is not None:
+                if self.reconstruction is not None:
+                    from pipeline.presentation_v1.reconstructed_receipt import reconstruct_receipt
+
+                    attempt = replace(attempt, proposed_failure="PROPOSED_METHOD_FAILURE")
+                    reconstruction = reconstruct_receipt(b2_result, self.reconstruction)
+                    attempt = replace(attempt, reconstruction=reconstruction, proposed_failure=None)
+                    _checkpoint(budget)
+                elif self.proposed_method is not None:
                     from pipeline.proposed.receipt_research_v1 import (
                         ProposedReceiptResearchResult, ResearchMethodState, run_proposed_receipt_v1,
                     )

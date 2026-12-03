@@ -61,7 +61,8 @@ def configured_backend(*, l05_diagnostics=None, diagnostics_dir=None, scratch_di
 
 @contextmanager
 def receipt_service(provider, method, token, *, session=None, attempt_observer=None,
-                    request_admission=None, allowed_host=None):
+                    request_admission=None, allowed_host=None, reconstruction=None,
+                    review_terminology=None):
     if not backend._TOKEN.fullmatch(token):
         raise ValueError("Existing bearer-token format required")
     if not backend._STARTUP.acquire(blocking=False):
@@ -73,7 +74,8 @@ def receipt_service(provider, method, token, *, session=None, attempt_observer=N
         runtime = t10.LocalImageRuntimeApprovalV0(provider, backend.LOCAL_IMAGE_SOURCE_SYSTEM)
         processor = t10.LocalImageReceiptProcessorV0(
             gate_policy=gate.GROCERY_LIVE_GATE_V1, runtime=runtime, proposed_method=method,
-            attempt_observer=attempt_observer,
+            attempt_observer=attempt_observer, reconstruction=reconstruction,
+            review_terminology=review_terminology,
         )
         service = http.ReceiptHttpService(token, processor=t10.as_t09_receipt_processor_v0(processor),
                                           review_enabled=True, session=session,

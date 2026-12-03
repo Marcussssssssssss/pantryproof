@@ -1,5 +1,7 @@
 import groovy.json.JsonSlurper
 import java.security.MessageDigest
+import org.gradle.api.file.DirectoryProperty
+import org.gradle.api.tasks.OutputDirectory
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
@@ -7,15 +9,38 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
-val buildOnDevice = providers.gradleProperty("pantryProofOnDevice").orNull == "true"
+abstract class StageReceiptAssets : Sync() {
+    @get:OutputDirectory
+    abstract val outputDirectory: DirectoryProperty
+
+    init { into(outputDirectory) }
+}
+
+val buildOnDevice = providers.gradleProperty("pantryProofOnDevice").orNull != "false"
 val repositoryRoot = rootProject.file("../..")
 val onDeviceModelAssets = providers.gradleProperty("pantryProofModelAssets")
     .map { repositoryRoot.resolve(it) }
     .orElse(repositoryRoot.resolve("local_workspace/tmp/on-device/assets"))
-val onDeviceProfileAssets = tasks.register<Sync>("stageOnDeviceReceiptProfile") {
-    from(repositoryRoot.resolve("config/application_proposed_full_pt1_v1.json"))
-    from(repositoryRoot.resolve("resources/receipt_pricecatcher_kl_v1.json"))
-    into(layout.buildDirectory.dir("generated/onDeviceReceiptProfile/receipt_runtime"))
+val rowRepairRuntime = repositoryRoot.resolve("local_workspace/row-repair-runtime")
+val rowRepairFiles = listOf("row_repair_model.json", "retailer_resources.json")
+val verifyRowRepairRuntime = tasks.register("verifyRowRepairRuntime") {
+    inputs.files(rowRepairFiles.map(rowRepairRuntime::resolve))
+    doLast {
+        for (name in rowRepairFiles) {
+            require(rowRepairRuntime.resolve(name).isFile) {
+                "Missing fitted receipt asset $name. Provision the row-repair runtime before building the standalone APK."
+            }
+        }
+    }
+}
+val onDeviceProfileAssets = tasks.register<StageReceiptAssets>("stageOnDeviceReceiptProfile") {
+    dependsOn(verifyRowRepairRuntime)
+    outputDirectory.set(layout.buildDirectory.dir("generated/onDeviceReceiptProfile"))
+    from(rowRepairRuntime) {
+        include(rowRepairFiles)
+        into("receipt_runtime")
+    }
+    from(repositoryRoot.resolve("resources/receipt_pricecatcher_kl_v1.json")) { into("receipt_runtime") }
 }
 val onDeviceOcrManifest = repositoryRoot.resolve("config/on_device_ocr_models_v1.json")
 val onDeviceOcrFiles = listOf("detector.onnx", "recognizer.onnx", "characters.json")
@@ -46,12 +71,13 @@ val verifyOnDeviceOcr = tasks.register("verifyOnDeviceOcr") {
         }
     }
 }
-val stageOnDeviceOcr = tasks.register<Sync>("stageOnDeviceOcr") {
+val stageOnDeviceOcr = tasks.register<StageReceiptAssets>("stageOnDeviceOcr") {
     dependsOn(verifyOnDeviceOcr)
+    outputDirectory.set(layout.buildDirectory.dir("generated/onDeviceOcr"))
     from(onDeviceModelAssets.map { it.resolve("ocr") }) {
         include(onDeviceOcrFiles)
+        into("ocr")
     }
-    into(layout.buildDirectory.dir("generated/onDeviceOcr/ocr"))
 }
 
 android {
@@ -82,6 +108,11 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
             )
+            manifestPlaceholders["receiptApplication"] =
+                if (buildOnDevice) ".ondevice.OnDevicePantryProofApplication" else "android.app.Application"
+            if (buildOnDevice) {
+                ndk.abiFilters += "arm64-v8a"
+            }
         }
 
         create("s04Fake") {
@@ -140,10 +171,7 @@ android {
     )
     if (buildOnDevice) {
         androidResources.noCompress += "onnx"
-        sourceSets.getByName("onDevice").assets.srcDirs(
-            layout.buildDirectory.dir("generated/onDeviceOcr"),
-            layout.buildDirectory.dir("generated/onDeviceReceiptProfile"),
-        )
+        sourceSets.getByName("release").java.srcDir("src/onDevice/java")
     }
 }
 
@@ -163,14 +191,19 @@ dependencies {
     androidTestImplementation("androidx.test.espresso:espresso-intents:3.7.0")
     androidTestUtil("androidx.test:orchestrator:1.6.1")
     if (buildOnDevice) {
-        add("onDeviceImplementation", project(":ondevice"))
-        add("onDeviceImplementation", "com.microsoft.onnxruntime:onnxruntime-android:1.21.0")
-        add("onDeviceImplementation", "org.opencv:opencv:4.10.0")
+        for (name in listOf("releaseImplementation", "onDeviceImplementation")) {
+            add(name, project(":ondevice"))
+            add(name, "com.microsoft.onnxruntime:onnxruntime-android:1.21.0")
+            add(name, "org.opencv:opencv:4.10.0")
+        }
     }
 }
 
 if (buildOnDevice) {
-    tasks.matching { it.name == "mergeOnDeviceAssets" }.configureEach {
-        dependsOn(onDeviceProfileAssets, stageOnDeviceOcr)
+    androidComponents.onVariants { variant ->
+        if (variant.name == "release" || variant.name == "onDevice") {
+            variant.sources.assets?.addGeneratedSourceDirectory(stageOnDeviceOcr, StageReceiptAssets::outputDirectory)
+            variant.sources.assets?.addGeneratedSourceDirectory(onDeviceProfileAssets, StageReceiptAssets::outputDirectory)
+        }
     }
 }

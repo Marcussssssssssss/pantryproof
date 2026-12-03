@@ -16,8 +16,12 @@ import org.json.JSONObject
 internal class OnDevicePantryProofApplication : Application(), OnDeviceReceiptBackendProvider {
     private val ocr by lazy { OnDeviceOcr(this) }
     private val review by lazy {
-        EmbeddedReceiptReview(this, readProfile("application_proposed_full_pt1_v1.json"),
-            readProfile("receipt_pricecatcher_kl_v1.json"))
+        EmbeddedReceiptReview(
+            this,
+            readProfile("row_repair_model.json"),
+            readProfile("retailer_resources.json"),
+            readProfile("receipt_pricecatcher_kl_v1.json"),
+        )
     }
 
     override val receiptRecognitionBackend = OnDeviceReceiptBackend { png, width, height, requestId, imageId, cancelled ->

@@ -1,18 +1,19 @@
 # Standalone PantryProof on Android
 
-The standalone build runs PP-OCRv6 Medium and the Price-Verified Self-Correction Pipeline on an ARM64 phone running Android 8.0 or later. The APK includes both OCR models, the recognition dictionary, and the fitted receipt profile. Receipt processing uses the app’s private local storage and has no Internet permission.
+The default release runs PP-OCRv6 Medium and the Price-Verified Self-Correction Pipeline on an ARM64 phone running Android 8.0 or later. The APK includes both OCR models, the recognition dictionary, and the provisioned fitted receipt profile. Receipt processing uses the app’s private local storage and has no Internet permission.
 
 ## Build and install
 
-On the build host, use JDK 17 or newer, Android SDK platform 36, and a Python environment with PyYAML. Run the model provisioning command from the repository root. It downloads the publisher’s pinned artifacts and verifies their sizes and hashes. Existing verified assets are reused.
+On the build host, use JDK 17 or newer, Android SDK platform 36, and a Python environment with PyYAML. Run provisioning from the repository root. OCR provisioning downloads the publisher’s pinned artifacts and verifies their sizes and hashes. The fitted receipt profile is derived from the two authorised private release files with the hashes listed in the [integration record](../../docs/final-unified-integration.md).
 
 ```powershell
 .\.venv\Scripts\python.exe -B -m scripts.prepare_on_device_ocr
+.\.venv\Scripts\python.exe -B -m scripts.provision_row_repair_runtime '<authorized private release folder>'
 Set-Location .\mobile\android
-.\gradlew.bat :app:assembleOnDevice -PpantryProofOnDevice=true
+.\gradlew.bat :app:assembleRelease
 ```
 
-Transfer `app/build/outputs/apk/onDevice/app-onDevice.apk` to the phone and open it to install. Development APKs use the build host’s Android debug signing key. The standalone package `com.pantryproof.prototype.ondevice` has its own Inventory and Receipt History.
+Sign `app/build/outputs/apk/release/app-release-unsigned.apk` with the authorised app signing configuration before installation. It uses the normal package `com.pantryproof.prototype`. For an isolated stand-alone test package, `:app:assembleOnDevice` generates `app-onDevice.apk` with the local debug signing key and its own Inventory and Receipt History.
 
 Open **PantryProof**, choose **Add receipt**, capture or import a receipt, and tap **Process receipt** in the preview. Review the extracted fields, add or remove rows as needed, and choose which purchased items to include in Inventory. Confirm to save the receipt and selected inventory stock. The **Keep original receipt** option controls photo retention.
 
@@ -22,13 +23,14 @@ Open **PantryProof**, choose **Add receipt**, capture or import a receipt, and t
 | --- | --- |
 | OCR | PaddlePaddle’s official PP-OCRv6 Medium detection and recognition ONNX exports, ONNX Runtime Android 1.21.0, and OpenCV Android 4.10.0 |
 | Python | Chaquopy 17.2.0, CPython 3.13, with the repository’s existing processing and review code |
-| Receipt profile | [Accepted fitted profile](../../config/application_proposed_full_pt1_v1.json) and [Kuala Lumpur PriceCatcher snapshot](../../resources/receipt_pricecatcher_kl_v1.json) |
+| Receipt profile | Hash-verified reconstruction weights, calibration and retailer resources from the 56-receipt fitting release |
+| Review terminology | [Kuala Lumpur PriceCatcher snapshot](../../resources/receipt_pricecatcher_kl_v1.json) for the existing terminology mappings in the review UI |
 
-The [OCR asset manifest](../../config/on_device_ocr_models_v1.json) identifies each publisher revision, byte size, and SHA-256. The detector and recognizer take about 132 MiB together. Gradle rechecks the pinned assets before packaging. The publisher repositories provide the same Paddle graph and settings bytes as the Windows profile, alongside the ONNX exports used here. The fitted policy and score thresholds are supplied from the original profile.
+The [OCR asset manifest](../../config/on_device_ocr_models_v1.json) identifies each publisher revision, byte size, and SHA-256. The detector and recognizer take about 132 MiB together. Gradle rechecks the OCR assets before packaging, and the Python runtime verifies both receipt assets. The publisher repositories provide the same model family as the Windows profile, with ONNX exports used here. The reconstruction model retains the fitted confidence mapping and 0.80 field threshold. Inventory writes still require the user's confirmation.
 
-The receipt transport binds OCR polygons and scores to the exact image used for processing. The on-device Python bridge runs the same evidence gate, arithmetic checks, extraction, candidate verification, and review generation used by the companion. The Android app reuses its existing review, correction audit, inventory confirmation, retention choice, and durable storage.
+The receipt transport binds OCR polygons and scores to the exact image used for processing. Android and the Windows companion use the same reconstruction runtime after the app evidence gate. Android uses ONNX Runtime and OpenCV for OCR. The thesis used cached OCR from Windows Paddle. The Android app reuses the existing review, correction audit, inventory confirmation, retention choice, and durable storage.
 
-Building the standalone variant is opt-in. The `t09Live` companion fallback and `release` offline manual variant remain available from the [Android guide](README.md).
+The optional `t09Live` companion remains available from the [Android guide](README.md). To build it without provisioning embedded OCR, use `:app:assembleT09Live -Pt09UsbLoopback=true -PpantryProofOnDevice=false`. The `-PpantryProofOnDevice=false` flag also builds a manual-entry-only release. The companion uses the same receipt asset provisioning command as the standalone app.
 
 ## Verification
 
