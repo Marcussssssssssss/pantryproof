@@ -29,7 +29,7 @@ internal class T09HttpTransport(
     private val preparePng: () -> ByteArray,
     private val onPhase: (ReceiptProcessingRequest, Phase) -> Unit = { _, _ -> },
     private val openSocket: () -> Socket = { Socket(Proxy.NO_PROXY) },
-) : ReceiptProcessingTransport, AutoCloseable {
+) : LiveReceiptProcessingTransport {
     enum class Phase { PREPARING, UPLOADING, WAITING_FOR_RESULT }
 
     private class Attempt(
@@ -115,7 +115,7 @@ internal class T09HttpTransport(
         val dimensions: Pair<Int, Int>
         val snapshot = try {
             requireCurrent(attempt)
-            dimensions = pngDimensions(prepared) ?: return ReceiptProcessingDelivery.ImageLimit
+            dimensions = LiveReceiptProcessingLimits.pngDimensions(prepared) ?: return ReceiptProcessingDelivery.ImageLimit
             ReceiptSubmissionBinding.Snapshot(attempt.request.selection, prepared, MAX_PNG_BYTES)
         } finally {
             prepared.fill(0)
@@ -301,23 +301,13 @@ internal class T09HttpTransport(
     }
 
     companion object {
-        const val TOTAL_MS = 125_000L
+        const val TOTAL_MS = LiveReceiptProcessingLimits.TIMEOUT_MILLIS
         const val CONNECT_MS = 5_000
-        const val MAX_PNG_BYTES = 4_194_304
+        const val MAX_PNG_BYTES = LiveReceiptProcessingLimits.MAX_PNG_BYTES
         const val MAX_RESPONSE_BYTES = ReceiptReviewV1Decoder.MAX_BYTES
         private val refusalStatuses = setOf(400, 401, 406, 413, 415, 422, 429, 500, 503, 504)
         private val headerName = Regex("[A-Za-z0-9-]+")
-        private val pngSignature = byteArrayOf(-119, 80, 78, 71, 13, 10, 26, 10)
         private val idSyntax = Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,95}")
         private val statusLine = Regex("HTTP/1\\.[01] ([0-9]{3})(?: .*)?")
-
-        internal fun pngDimensions(png: ByteArray): Pair<Int, Int>? {
-            if (png.size !in 33..MAX_PNG_BYTES || !pngSignature.indices.all { png[it] == pngSignature[it] }) return null
-            fun word(at: Int): Int = (0..3).fold(0) { value, index -> (value shl 8) or (png[at + index].toInt() and 255) }
-            val width = word(16)
-            val height = word(20)
-            if (word(8) != 13 || word(12) != 0x49484452 || width !in 1..1600 || height !in 1..1600) return null
-            return width to height
-        }
     }
 }

@@ -54,3 +54,21 @@ internal fun interface ReceiptProcessingTransport {
         fun cancel()
     }
 }
+
+internal interface LiveReceiptProcessingTransport : ReceiptProcessingTransport, AutoCloseable
+
+/** Limits for the same prepared image and review contract on either transport. */
+internal object LiveReceiptProcessingLimits {
+    const val TIMEOUT_MILLIS = 125_000L
+    const val MAX_PNG_BYTES = 4_194_304
+    private val pngSignature = byteArrayOf(-119, 80, 78, 71, 13, 10, 26, 10)
+
+    fun pngDimensions(png: ByteArray): Pair<Int, Int>? {
+        if (png.size !in 33..MAX_PNG_BYTES || !pngSignature.indices.all { png[it] == pngSignature[it] }) return null
+        fun word(at: Int): Int = (0..3).fold(0) { value, index -> (value shl 8) or (png[at + index].toInt() and 255) }
+        val width = word(16)
+        val height = word(20)
+        if (word(8) != 13 || word(12) != 0x49484452 || width !in 1..1600 || height !in 1..1600) return null
+        return width to height
+    }
+}

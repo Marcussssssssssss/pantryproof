@@ -1,8 +1,57 @@
+import groovy.json.JsonSlurper
+import java.security.MessageDigest
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
+}
+
+val buildOnDevice = providers.gradleProperty("pantryProofOnDevice").orNull == "true"
+val repositoryRoot = rootProject.file("../..")
+val onDeviceModelAssets = providers.gradleProperty("pantryProofModelAssets")
+    .map { repositoryRoot.resolve(it) }
+    .orElse(repositoryRoot.resolve("local_workspace/tmp/on-device/assets"))
+val onDeviceProfileAssets = tasks.register<Sync>("stageOnDeviceReceiptProfile") {
+    from(repositoryRoot.resolve("config/application_proposed_full_pt1_v1.json"))
+    from(repositoryRoot.resolve("resources/receipt_pricecatcher_kl_v1.json"))
+    into(layout.buildDirectory.dir("generated/onDeviceReceiptProfile/receipt_runtime"))
+}
+val onDeviceOcrManifest = repositoryRoot.resolve("config/on_device_ocr_models_v1.json")
+val onDeviceOcrFiles = listOf("detector.onnx", "recognizer.onnx", "characters.json")
+val verifyOnDeviceOcr = tasks.register("verifyOnDeviceOcr") {
+    inputs.file(onDeviceOcrManifest)
+    inputs.files(onDeviceModelAssets.map { root -> onDeviceOcrFiles.map { root.resolve("ocr/$it") } })
+    doLast {
+        val assets = (JsonSlurper().parse(onDeviceOcrManifest) as Map<*, *>)["assets"] as Map<*, *>
+        for (name in onDeviceOcrFiles) {
+            val entry = assets[name] as Map<*, *>
+            val asset = onDeviceModelAssets.get().resolve("ocr/$name")
+            require(asset.isFile && asset.length() == (entry["bytes"] as Number).toLong()) {
+                "Missing or incorrect OCR asset $name. Provision the pinned models before assembling onDevice."
+            }
+            val digest = MessageDigest.getInstance("SHA-256")
+            asset.inputStream().use { input ->
+                val buffer = ByteArray(64 * 1024)
+                var read = input.read(buffer)
+                while (read != -1) {
+                    digest.update(buffer, 0, read)
+                    read = input.read(buffer)
+                }
+            }
+            val actual = digest.digest().joinToString("") { "%02x".format(it) }
+            require(actual.equals(entry["sha256"] as String, ignoreCase = true)) {
+                "OCR asset $name does not match the pinned SHA-256."
+            }
+        }
+    }
+}
+val stageOnDeviceOcr = tasks.register<Sync>("stageOnDeviceOcr") {
+    dependsOn(verifyOnDeviceOcr)
+    from(onDeviceModelAssets.map { it.resolve("ocr") }) {
+        include(onDeviceOcrFiles)
+    }
+    into(layout.buildDirectory.dir("generated/onDeviceOcr/ocr"))
 }
 
 android {
@@ -53,6 +102,16 @@ android {
             initWith(getByName("debug"))
             applicationIdSuffix = ".usbfixture"
         }
+
+        if (buildOnDevice) {
+            create("onDevice") {
+                initWith(getByName("release"))
+                applicationIdSuffix = ".ondevice"
+                matchingFallbacks += "release"
+                signingConfig = signingConfigs.getByName("debug")
+                ndk.abiFilters += "arm64-v8a"
+            }
+        }
     }
 
     if (gradle.startParameter.projectProperties["s04FakeInstrumentation"] == "true") {
@@ -63,6 +122,8 @@ android {
         testBuildType = "usbFixture"
     } else if (gradle.startParameter.projectProperties["releaseInstrumentation"] == "true") {
         testBuildType = "release"
+    } else if (buildOnDevice && providers.gradleProperty("pantryProofOnDeviceInstrumentation").orNull == "true") {
+        testBuildType = "onDevice"
     }
 
     compileOptions {
@@ -77,6 +138,13 @@ android {
     sourceSets.getByName("androidTest").assets.srcDir(
         rootProject.file("../../tests/fixtures/receipt_presentation_v1/review_v1"),
     )
+    if (buildOnDevice) {
+        androidResources.noCompress += "onnx"
+        sourceSets.getByName("onDevice").assets.srcDirs(
+            layout.buildDirectory.dir("generated/onDeviceOcr"),
+            layout.buildDirectory.dir("generated/onDeviceReceiptProfile"),
+        )
+    }
 }
 
 kotlin {
@@ -94,4 +162,15 @@ dependencies {
     androidTestImplementation("androidx.test.espresso:espresso-core:3.7.0")
     androidTestImplementation("androidx.test.espresso:espresso-intents:3.7.0")
     androidTestUtil("androidx.test:orchestrator:1.6.1")
+    if (buildOnDevice) {
+        add("onDeviceImplementation", project(":ondevice"))
+        add("onDeviceImplementation", "com.microsoft.onnxruntime:onnxruntime-android:1.21.0")
+        add("onDeviceImplementation", "org.opencv:opencv:4.10.0")
+    }
+}
+
+if (buildOnDevice) {
+    tasks.matching { it.name == "mergeOnDeviceAssets" }.configureEach {
+        dependsOn(onDeviceProfileAssets, stageOnDeviceOcr)
+    }
 }

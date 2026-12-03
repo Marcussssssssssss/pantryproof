@@ -44,6 +44,7 @@
     <string name="add_receipt_privacy_body">The app previews the image locally. In the companion-enabled build, tapping Process receipt sends the prepared image to your configured companion.</string>
     <string name="receipt_privacy_title">Receipt privacy</string>
     <string name="receipt_privacy_body">Inventory and receipt history are saved on this device. Automatic processing requires a configured, reachable backend and sends the image only when you start processing. Keep original receipt controls whether to save the photo with its history entry. You can manage inventory and enter receipts offline.</string>
+    <string name="on_device_receipt_privacy_body">Receipt processing, Inventory and Receipt History stay on this device. Choose Keep original receipt to save the photo with its history entry.</string>
     <string name="receipt_processing_unavailable">Automatic processing unavailable</string>
     <string name="receipt_processing_manual_fallback">You can still enter this receipt manually.</string>
 
@@ -300,6 +301,17 @@
     <string name="companion_trust_error_body">The saved Wi-Fi pairing could not verify this companion. Check its setup string in Companion connection before sending the receipt.</string>
     <string name="t09_processing_title">Receipt processing</string>
     <string name="t09_processing_notice">Process sends only the prepared image to the configured local backend.</string>
+    <string name="on_device_processing_notice">The receipt is processed on this device.</string>
+    <string name="t09_processing_image">Exact image to submit</string>
+    <string name="on_device_processing_image">Exact image to process</string>
+    <string name="on_device_processing_active">Reading receipt on this device</string>
+    <string name="on_device_processing_invalid">Receipt result could not be read</string>
+    <string name="on_device_processing_ready_body">The selected image is ready to process on this device.</string>
+    <string name="on_device_processing_recovery">Try processing again or go back to enter the receipt manually.</string>
+    <string name="companion_response_interrupted">Companion response interrupted</string>
+    <string name="receipt_processing_image_limit">Image cannot be sent</string>
+    <string name="on_device_processing_image_limit">Image cannot be processed</string>
+    <string name="receipt_processing_image_limit_hint">Go back and recrop or choose a smaller receipt image.</string>
     <string name="t09_processing_start">Process</string>
     <string name="t09_processing_ready">Ready to process</string>
     <string name="t09_processing_ready_body">The selected image is ready for the local companion.</string>

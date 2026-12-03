@@ -1,8 +1,8 @@
 # PantryProof
 
-PantryProof is an Android household inventory and receipt history app. The Windows companion reads Malaysian grocery receipts using local OCR and the Price-Verified Self-Correction Pipeline. Review the extracted details on the phone and confirm what goes to Inventory and Receipt History.
+PantryProof is an Android household inventory and receipt history app. The [standalone Android build](mobile/android/ON_DEVICE.md) reads receipts on the phone using PP-OCRv6 Medium and the Price-Verified Self-Correction Pipeline. Review the extracted details and confirm what goes to Inventory and Receipt History.
 
-## Start PantryProof
+## Windows companion fallback
 
 1. Build and install the companion-enabled Android variant using the [Android guide](mobile/android/README.md#build-the-presentation-variant).
 2. Connect your phone to the prepared Windows host by USB. Enable USB debugging and accept the phone’s authorization prompt for this computer.
@@ -17,7 +17,7 @@ PantryProof is an Android household inventory and receipt history app. The Windo
 
 See the [Android guide](mobile/android/README.md) for host prerequisites, APK installation, local Wi-Fi, receipt corrections, and retrying after a connection error.
 
-The standard Android release supports offline inventory and manual receipt entry. The companion-enabled variant adds automatic processing over authenticated USB or local Wi-Fi.
+The standard Android release supports offline inventory and manual receipt entry. The companion-enabled variant processes receipts through authenticated USB or local Wi-Fi.
 
 The [historical Android prototype record](mobile/android/verification/prototype/README.md) preserves earlier verification. Local APKs and handset test reports are kept in the ignored `reports/` directory.
 
