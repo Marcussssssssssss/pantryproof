@@ -11,7 +11,7 @@ import java.util.concurrent.Callable;
 public final class EmbeddedReceiptReview implements AutoCloseable {
     private final PyObject runtime;
 
-    public EmbeddedReceiptReview(Context context, byte[] profile, byte[] priceResource) {
+    public EmbeddedReceiptReview(Context context, byte[] profile, byte[] resources, byte[] terminology) {
         synchronized (Python.class) {
             if (!Python.isStarted()) {
                 Python.start(new AndroidPlatform(context.getApplicationContext()));
@@ -19,7 +19,7 @@ public final class EmbeddedReceiptReview implements AutoCloseable {
         }
         try (PyObject module = Python.getInstance().getModule("pipeline.on_device_receipt");
              PyObject runtimeType = module.get("ReceiptReviewRuntime")) {
-            runtime = runtimeType.callAttr("from_base64", encode(profile), encode(priceResource));
+            runtime = runtimeType.callAttr("from_base64", encode(profile), encode(resources), encode(terminology));
         }
     }
 

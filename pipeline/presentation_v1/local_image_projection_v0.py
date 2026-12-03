@@ -33,6 +33,7 @@ from pipeline.presentation_v1.b2_synthetic_projection_v0 import (
 from pipeline.presentation_v1.conformance import decode_and_validate_presentation_v1
 
 if TYPE_CHECKING:
+    from pipeline.presentation_v1.reconstructed_receipt import ReconstructedReceipt
     from pipeline.proposed.purchase_date_correction_v0 import PurchaseDateCorrectionResultV0
     from pipeline.proposed.receipt_research_v1 import ProposedReceiptResearchResult
 
@@ -108,6 +109,7 @@ class RetainedLocalImageAttemptV0:
     proposed_failure: str | None = None
     refusal_code: str | None = None
     image_dimensions: tuple[int, int] | None = None
+    reconstruction: "ReconstructedReceipt | None" = None
 
 
 def _require(condition: bool, message: str) -> None:
@@ -263,6 +265,13 @@ def _automatic_output(attempt: RetainedLocalImageAttemptV0) -> tuple[ReceiptOutp
         return None, "B2"
     baseline = attempt.b2_result.receipt_output
     correction = attempt.correction
+    if attempt.reconstruction is not None:
+        reconstruction = attempt.reconstruction
+        _require(correction is None and attempt.proposed is None
+                 and reconstruction.baseline is attempt.b2_result
+                 and reconstruction.output.source_evidence is baseline.source_evidence,
+                 "Reconstruction must bind to the retained source.")
+        return reconstruction.output, PROPOSED_POLICY_PRODUCER
     if attempt.proposed is not None:
         _require(correction is None, "Only one correction producer is allowed.")
         return _proposed_output(attempt, baseline)

@@ -1,0 +1,159 @@
+"""Receipt item reconstruction used by the evaluated Proposed Pipeline."""
+
+import re
+
+from . import row_repair_candidates as base
+from . import row_repair_fmh, row_repair_hero_tiptop
+
+
+VERSION = "pantryproof-proposed-v2-retailer-row-repair-v1"
+SUMMARY = re.compile(
+    r"^(?:sub[ -]*total|(?:net|grand|rounded|final) total|total(?: to pay| paid)?|"
+    r"amount due|balance due|total (?:item|qty|saving)s?|rounding(?: adjustment)?|"
+    r"change(?: due)?|(?:sales|service) tax(?: charged| summary)?|service charge)\b",
+    re.I,
+)
+PAYMENT = re.compile(
+    r"^(?:(?:[a-z]{2,3} )?(?:visa|mastercard)(?=$|\s|[:.])|"
+    r"(?:[a-z]+ )?qr (?:no\b|payment\b)|(?:mpay[ -]*)?tng\b|mpay\b|"
+    r"touch[ '\u2019]*n[ '\u2019]*go\b|shop(?:ee|fe)[ -]*pay\b|"
+    r"cash(?: tendered| payment)?\b|payment\b|tender\b|auth(?:orization)? code\b|"
+    r"(?:lotus'?s? )?voucher\b)",
+    re.I,
+)
+FUZZY_SUMMARY = (
+    "subtotal", "nettotal", "grandtotal", "roundedtotal", "finaltotal", "amountdue",
+    "totalitem", "totalitems", "totalqty", "totalsaving", "totalsavings", "rounding",
+    "roundingadjustment", "salestaxcharged", "servicecharge", "changedue",
+)
+TERMINAL = ("subtotal", "nettotal", "grandtotal", "roundedtotal", "finaltotal", "amountdue", "balancedue", "total")
+NONITEM_TRAILING_WORDS = {
+    "total", "sub", "subtotal", "item", "items", "qty", "quantity", "rounding",
+    "saving", "savings", "adjustment", "due", "rm", "myr", "tax", "charged",
+    "count", "paid", "sale", "sales", "change", "no", "payment",
+}
+
+
+def financial_kind(text):
+    """Identify financial labels anchored at the start of a line or source span."""
+    lexical = re.findall(r"[a-z]+|[0-9]+", text.casefold())
+    if not lexical:
+        return None
+    spaced = " ".join(lexical)
+    if re.match(r"^no of it(?:em|en)s{0,2} \d+ total \d", spaced):
+        return "boundary"
+    payment = PAYMENT.match(spaced)
+    if payment:
+        # A grocery description can itself begin 'cash'. Require a payment-like tail.
+        tail = spaced[payment.end():].split()
+        if payment.group() != "cash" or (tail and (tail[0].isdigit() or tail[0] in {"rm", "myr", "change"})):
+            return "payment"
+    summary = SUMMARY.match(spaced)
+    if summary:
+        label = summary.group().replace(" ", "")
+        tail = spaced[summary.end():].split()
+        if label != "total" or not tail or tail[0].isdigit() or tail[0] in NONITEM_TRAILING_WORDS:
+            return "boundary" if label in TERMINAL else "summary"
+    for width in range(1, min(3, len(lexical)) + 1):
+        stem = "".join(lexical[:width])
+        if not stem.isalpha():
+            break
+        # Numeric tails and other recognized summary words distinguish a damaged label from a product.
+        if any(word.isalpha() and word not in NONITEM_TRAILING_WORDS for word in lexical[width:]):
+            continue
+        for label in FUZZY_SUMMARY:
+            if abs(len(stem) - len(label)) <= 1 and base._edit_distance(stem, label) <= 1:
+                return "boundary" if label in TERMINAL else "summary"
+    return None
+
+
+def _row_is_financial(fields, by_token):
+    description = fields["description"]
+    amount = fields["line_total"]
+    source_lines = {by_token[token].index: by_token[token].text
+                    for token in description.token_ids + amount.token_ids if token in by_token}
+    return financial_kind(description.value) is not None or any(financial_kind(text) for text in source_lines.values())
+
+
+def _footer_start(lines, first_item):
+    for i, line in enumerate(lines):
+        if line.index <= first_item or line.normalized_center_y <= 0.23:
+            continue
+        kind = financial_kind(line.text)
+        if kind not in {"boundary", "payment"}:
+            continue
+        if base.ROW_AMOUNT.search(line.text):
+            return line.index
+        if kind == "boundary" and i + 1 < len(lines):
+            next_line = lines[i + 1]
+            if base.ROW_AMOUNT.fullmatch(next_line.text.strip()) or financial_kind(next_line.text) in {"summary", "boundary", "payment"}:
+                return line.index
+    return len(lines)
+
+
+def _stage_groups(family, lines, by_token, tokens, source_maps, *, reconstruct):
+    line_ids = {token: line.index for token, line in by_token.items()}
+    generic = base._row_groups(source_maps, tokens, line_ids, lines, reconstruct=reconstruct)
+    groups = []
+    for group in generic:
+        # The old group may already combine two producers. Remove only the spans
+        # with financial evidence and keep the source positions of any valid producer.
+        candidates = group["values"]
+        descriptions = []
+        for description in candidates["description"]:
+            amount = next((value for value in candidates["line_total"] if value.producer == description.producer), None)
+            if amount and not _row_is_financial({"description": description, "line_total": amount}, by_token):
+                descriptions.append(description)
+        if descriptions:
+            producers = {candidate.producer for candidate in descriptions}
+            filtered = {field: [candidate for candidate in values if candidate.producer in producers]
+                        for field, values in candidates.items()}
+            groups.append({**group, "values": filtered,
+                           "anchor": {token for candidate in filtered["line_total"] for token in candidate.token_ids},
+                           "position": min(line_ids.get(token, len(lines)) for c in descriptions for token in c.token_ids)})
+
+    repaired = []
+    if reconstruct:
+        for parser in (row_repair_hero_tiptop, row_repair_fmh):
+            for _, fields in parser.iter_rows(family, lines, tokens):
+                if _row_is_financial(fields, by_token):
+                    continue
+                anchor = set(fields["line_total"].token_ids)
+                if not anchor or any(row["anchor"] & anchor for row in repaired):
+                    continue
+                repaired.append({"anchor": anchor, "values": {key: [value] for key, value in fields.items()},
+                                 "position": min(line_ids[token] for token in fields["description"].token_ids)})
+
+    anchors = {token for group in repaired for token in group["anchor"]}
+    groups = repaired + [group for group in groups if not group["anchor"] & anchors]
+    if not groups:
+        return groups
+    footer = _footer_start(lines, min(row["position"] for row in groups))
+    return sorted((group for group in groups if max(line_ids.get(token, len(lines)) for token in group["anchor"]) < footer),
+                  key=lambda group: (group["position"], sorted(group["anchor"])))
+
+
+def one_receipt(source, source_maps, resources, *, use_resources=True, reconstruct=True, use_prices=True):
+    # Keep the accepted header generation and resource features. Replace only item grouping.
+    tokens = {token.token_id: token for token in source.tokens}
+    lines = base._reading_order_lines(source.tokens)
+    by_token = {token: line for line in lines for token in line.token_ids}
+    stores = base._pick_store(source, source_maps, lines, tokens, resources, use_resources=use_resources)
+    family = next((base.normalized(c.value) for c in sorted(stores, key=lambda c: -c.specificity)
+                   if c.producer == "retailer-header"), "")
+    if not family:
+        family = next((base.normalized(c.value) for c in stores if base.normalized(c.value) in resources["vocabulary"]), "")
+    if not use_resources:
+        family = ""
+    headers = {
+        "store_name": stores,
+        "purchase_date": base._dates(source, family or None, lines, tokens, source_maps),
+        "receipt_total": base._totals(source_maps, lines, tokens),
+    }
+    # Retailer selection for rows can use the observed store prefix even when the
+    # normal store scorer considers a competing header (e.g. an invoice title).
+    header_hint = base.compact(f"{family} " + " ".join(line.text for line in lines[:8]))
+    row_family = next((name for name in ("myhero", "tiptop") if name in header_hint), family)
+    rows = _stage_groups(row_family, lines, by_token, tokens, source_maps, reconstruct=reconstruct)
+    return headers, [base._enrich_group(group, family, tokens, by_token, resources,
+                                        use_resources=use_resources, use_prices=use_prices) for group in rows], family

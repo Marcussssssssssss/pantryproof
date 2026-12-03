@@ -12,6 +12,7 @@ from pipeline import backend_local_image_receipt_v0 as backend
 from pipeline import gate_c_live_source_gate_v0 as gate
 from pipeline.contracts import ReceiptFieldName
 from pipeline.on_device_receipt import ReceiptReviewRuntime
+from pipeline.proposed.row_repair_runtime import RowRepairResult, RowRepairRuntime, SelectedField
 from pipeline.presentation_v1.review_conformance import decode_and_validate_receipt_review_v1
 from scripts.serve_receipt_app_v2 import configured_proposed_method
 from tests.test_backend_local_image_receipt_v0 import _GENERATED_PNG, _payload
@@ -73,6 +74,39 @@ def test_base64_bridge_preserves_insufficient_evidence_outcome():
     assert output["presentation"]["outcome"]["status"] == "SOURCE_EVIDENCE_INSUFFICIENT"
     assert output["review"]["methodReadiness"] == "NOT_EVALUATED"
     assert output["review"]["ocrEvidence"]["tokens"] == []
+
+
+def test_reconstructed_fields_preserve_original_and_support_missing_fields(monkeypatch):
+    def extract(source, *, baseline):
+        original = baseline.receipt_output
+        item = original.items[0]
+        take = lambda field, value, score: SelectedField(
+            value, field.source_token_ids, "test-ocr", score, 1, score >= 0.80,
+        )
+        return RowRepairResult(
+            {"store_name": take(original.store_name, original.store_name.value, 0.91),
+             "purchase_date": take(original.purchase_date, original.purchase_date.value, 0.92),
+             "receipt_total": take(original.receipt_total, original.receipt_total.value, 0.79)},
+            ({"description": take(item.description, "MILK", 0.70), "quantity": None,
+              "unit_price": take(item.line_total, "5.50", 0.83),
+              "line_total": take(item.line_total, item.line_total.value, 0.88)},),
+            "test", "STRUCTURED_OUTPUT", "REVIEW_REQUIRED",
+        )
+
+    monkeypatch.setattr(RowRepairRuntime, "from_bytes", lambda *_: SimpleNamespace(extract=extract))
+    current = ReceiptReviewRuntime(b"test model", b"test resources", _PRICE_PRIORS.read_bytes())
+    raw = current.process_receipt(_GENERATED_PNG, "req-reconstructed", "img-reconstructed", _recognition())
+    output = json.loads(raw)
+    assert output["presentation"]["outcome"]["status"] == "RESULT_AVAILABLE"
+    assert output["review"]["methodVersion"] == "pantryproof-proposed-v2-retailer-row-repair-v1"
+    assert output["review"]["receiptDisposition"] == "REVIEW_REQUIRED"
+    fields = {field["role"]: field for field in output["review"]["fields"]}
+    quantity = fields["QUANTITY"]
+    assert quantity["originalB2"]["value"] == "2"
+    assert quantity["selectedPreReview"]["status"] == "MISSING"
+    assert quantity["fieldDisposition"] == "REVIEW_REQUIRED"
+    assert fields["UNIT_PRICE"]["calibratedProbability"] == 0.83
+    assert fields["UNIT_PRICE"]["fieldDisposition"] == "AUTO_ACCEPTED"
 
 
 @pytest.mark.parametrize("change", ("profile", "prices"))

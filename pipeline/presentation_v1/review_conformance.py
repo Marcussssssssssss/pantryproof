@@ -7,6 +7,7 @@ import re
 from typing import Mapping
 
 from pipeline.presentation_v1 import conformance as v1
+from pipeline.presentation_v1.reconstructed_receipt import VERSION as RECONSTRUCTION_VERSION
 
 PRESENTATION_SCHEMA = "receipt-presentation-v1"
 REVIEW_SCHEMA = "receipt-review-v1"
@@ -326,7 +327,7 @@ def _alternatives(value, path, role, tokens, policy, ids, namespace, mode):
     return result
 
 
-def _field(value, path, wire, row_id, tokens, policy, ids, namespace, mode):
+def _field(value, path, wire, row_id, tokens, policy, ids, namespace, mode, reconstructed=False):
     field = _members(value, path, _FIELD)
     _require(v1._protocol_id(field["fieldId"], path + ".fieldId") == wire.field_id,
              path + ".fieldId", _REFERENCE)
@@ -347,8 +348,13 @@ def _field(value, path, wire, row_id, tokens, policy, ids, namespace, mode):
     cid = v1._protocol_id(selected["candidateId"], selected_path + ".candidateId")
     changed = cid != original_id
     record = alternatives.get(cid) if changed else c0
-    _require(record is not None and (not changed or (policy and
-             record["candidateStatus"] == "SCORING_ELIGIBLE" and record["replacementSupport"])),
+    omitted = reconstructed and changed and wire.status == "MISSING"
+    if omitted:
+        _require(record is None, selected_path + ".candidateId", _REFERENCE)
+        _register(cid, selected_path + ".candidateId", ids, namespace, mode)
+        record = {}
+    _require(omitted or (record is not None and (not changed or (policy and
+             record["candidateStatus"] == "SCORING_ELIGIBLE" and record["replacementSupport"]))),
              selected_path + ".candidateId", _REFERENCE)
     _require(v1._boolean(selected["changedFromC0"], selected_path + ".changedFromC0") == changed,
              selected_path + ".changedFromC0")
@@ -362,7 +368,7 @@ def _field(value, path, wire, row_id, tokens, policy, ids, namespace, mode):
         _require(selected[member] == expected, selected_path + "." + member, _REFERENCE)
         if member in record:
             _require(selected[member] == record[member], selected_path + "." + member, _REFERENCE)
-    if changed:
+    if changed and not reconstructed:
         _require(wire.status == "EXTRACTED" and c0["calibratedProbability"] is not None,
                  selected_path + ".candidateId")
     _require(wire.native_confidence == (None if policy else c0["nativeConfidence"]), path + ".originalB2.nativeConfidence")
@@ -380,16 +386,19 @@ def _field(value, path, wire, row_id, tokens, policy, ids, namespace, mode):
     _require(policy or reason == "EMPIRICAL_POLICY_UNAVAILABLE", path + ".correctionReason")
     if probability is None:
         unavailable = _reason(field["probabilityUnavailableReason"], path + ".probabilityUnavailableReason")
-        if policy and c0["status"] == "MISSING":
+        if policy and c0["status"] == "MISSING" and not reconstructed:
             _require(unavailable == "ORIGINAL_NOT_SCORING_ELIGIBLE", path + ".probabilityUnavailableReason")
-        _require(not changed and not accepted, path + ".calibratedProbability")
-        _require(record["calibratedProbability"] is None or reason in
+        _require((not changed or omitted) and not accepted, path + ".calibratedProbability")
+        _require(record.get("calibratedProbability") is None or reason in
                  ("PRICE_CONTEXT_CHANGED", "JOINT_ARITHMETIC_CONFLICT"), path + ".calibratedProbability")
     else:
         _require(probability == record["calibratedProbability"], path + ".calibratedProbability")
         _require(field["probabilityUnavailableReason"] is None, path + ".probabilityUnavailableReason")
     _require(not accepted or (wire.status == "EXTRACTED" and conflict is False and
              record["candidateStatus"] == "SCORING_ELIGIBLE"), path + ".fieldDisposition")
+    if reconstructed:
+        _require(accepted == (probability is not None and probability >= Decimal("0.80")),
+                 path + ".fieldDisposition")
     _unique(field["suspicionReasons"], path + ".suspicionReasons",
             lambda x, p: _choice(x, p, _SUSPICION))
     if field["developmentRecommendation"] is not None:
@@ -479,7 +488,9 @@ def _review(value, p, width, height, mode):
     policy = producer.producer_id == METHOD
     _require(producer.producer_id in (METHOD, DRAFT_PRODUCER), "$.presentation.automaticExtraction.producer.producerId")
     _require(readiness == ("POLICY_APPLIED" if policy else "NOT_READY"), path + ".methodReadiness")
-    _require(row["methodVersion"] == METHOD_VERSION == producer.producer_version, path + ".methodVersion")
+    reconstructed = policy and producer.producer_version == RECONSTRUCTION_VERSION
+    _require(row["methodVersion"] == (RECONSTRUCTION_VERSION if reconstructed else METHOD_VERSION)
+             == producer.producer_version, path + ".methodVersion")
     _require(row["failure"] is None, path + ".failure")
     _require(row["ocrEvidence"] is not None, path + ".ocrEvidence", _REFERENCE)
     receipt = p.receipt
@@ -492,10 +503,11 @@ def _review(value, p, width, height, mode):
         match = re.fullmatch(r"rct-v1-([0-9a-f]{32})-1", receipt.receipt_id)
         _require(match is not None, "$.presentation.receipt.receiptId", _REFERENCE)
         namespace = match[1]
-    decisions = [_field(f, f"{path}.fields[{i}]", wire, item_id, tokens, policy, ids, namespace, mode)
+    decisions = [_field(f, f"{path}.fields[{i}]", wire, item_id, tokens, policy, ids, namespace, mode, reconstructed)
                  for i, (f, (wire, item_id)) in enumerate(zip(fields, expected, strict=True))]
     expected_disposition = ("UNVERIFIED_DRAFT" if not policy else
-                            "REVIEW_REQUIRED" if "REVIEW_REQUIRED" in decisions else "AUTO_RESOLVED")
+                            "REVIEW_REQUIRED" if "REVIEW_REQUIRED" in decisions
+                            or (reconstructed and not receipt.item_rows) else "AUTO_RESOLVED")
     _require(disposition == expected_disposition, path + ".receiptDisposition")
     _require(len(mappings) == len(receipt.item_rows), path + ".pantryMappings", _REFERENCE)
     for i, (mapping, item) in enumerate(zip(mappings, receipt.item_rows, strict=True)):

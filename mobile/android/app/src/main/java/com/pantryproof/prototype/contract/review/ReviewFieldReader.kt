@@ -6,7 +6,11 @@ import java.math.BigDecimal
 import java.time.LocalDate
 import java.time.format.DateTimeParseException
 
-internal class ReviewFieldReader(private val evidence: ReviewEvidenceReader, private val readiness: ReviewReadiness) {
+internal class ReviewFieldReader(
+    private val evidence: ReviewEvidenceReader,
+    private val readiness: ReviewReadiness,
+    private val reconstructed: Boolean = false,
+) {
     private val candidates = hashSetOf<String>()
 
     fun read(j: ReviewJson, rowId: String?, field: PresentationField): ReviewField {
@@ -105,13 +109,20 @@ internal class ReviewFieldReader(private val evidence: ReviewEvidenceReader, pri
         j.obj("candidateId", "status", "value", "canonicalValue", "absenceReason", "sourceTokenIds", "changedFromC0")
         val id = j["candidateId"].alias()
         val changed = id != original.value.id
-        val expected = if (!changed) original.value else {
-            val match = alternatives.find { it.value.id == id } ?: j["candidateId"].fail(REVIEW_REFERENCE, "unknown field candidate")
-            j["candidateId"].require(match.status == CandidateStatus.SCORING_ELIGIBLE &&
-                match.replacementSupport.isNotEmpty() && match.value.tokenIds.isNotEmpty() && match.value.canonical != null, REVIEW_REFERENCE)
-            match.value
-        }
         val value = readValue(j, id)
+        val expected = if (!changed) original.value else {
+            val match = alternatives.find { it.value.id == id }
+            if (reconstructed && value.status == "MISSING" && match == null) {
+                candidateId(j["candidateId"])
+                CandidateValue(id, "MISSING", null, null, field.absenceReason, field.sourceTokenIds)
+            } else {
+                match ?: j["candidateId"].fail(REVIEW_REFERENCE, "unknown field candidate")
+                j["candidateId"].require(match.status == CandidateStatus.SCORING_ELIGIBLE &&
+                    match.replacementSupport.isNotEmpty() && match.value.tokenIds.isNotEmpty() &&
+                    match.value.canonical != null, REVIEW_REFERENCE)
+                match.value
+            }
+        }
         j["changedFromC0"].require(j["changedFromC0"].boolean() == changed, REVIEW_STATE)
         compareSelected(j, value, expected)
         compareSelected(j, value, CandidateValue(id, field.status.name, field.originalAutomaticValue,
@@ -147,20 +158,30 @@ internal class ReviewFieldReader(private val evidence: ReviewEvidenceReader, pri
             return
         }
         j["fieldDisposition"].require(readiness == ReviewReadiness.POLICY_APPLIED && disposition != FieldDisposition.UNVERIFIED_DRAFT, REVIEW_STATE)
-        val chosenProbability = if (alternative == null) original.probability else alternative.probability
+        val chosenProbability = when {
+            alternative != null -> alternative.probability
+            reconstructed && selected.id != original.value.id -> null
+            else -> original.probability
+        }
         if (probability == null) {
             j["fieldDisposition"].require(disposition == FieldDisposition.REVIEW_REQUIRED, REVIEW_STATE)
             j["selectedPreReview"]["candidateId"].require(alternative == null, REVIEW_STATE)
         } else {
             j["calibratedProbability"].require(chosenProbability != null && probability.compareTo(chosenProbability) == 0, REVIEW_STATE)
         }
-        if (alternative != null) j["originalB2"]["calibratedProbability"].require(original.probability != null, REVIEW_STATE)
-        if (original.value.status == "MISSING") {
+        if (alternative != null && !reconstructed) {
+            j["originalB2"]["calibratedProbability"].require(original.probability != null, REVIEW_STATE)
+        }
+        if (original.value.status == "MISSING" && !reconstructed) {
             j["probabilityUnavailableReason"].require(unavailable == "ORIGINAL_NOT_SCORING_ELIGIBLE", REVIEW_STATE)
         }
         if (disposition == FieldDisposition.AUTO_ACCEPTED) {
             j["fieldDisposition"].require(selected.status == "EXTRACTED" && selected.canonical != null &&
                 (alternative != null || original.status == CandidateStatus.SCORING_ELIGIBLE) && conflict == false, REVIEW_STATE)
+        }
+        if (reconstructed) {
+            val eligible = probability != null && probability >= BigDecimal("0.80")
+            j["fieldDisposition"].require((disposition == FieldDisposition.AUTO_ACCEPTED) == eligible, REVIEW_STATE)
         }
     }
 

@@ -1,6 +1,7 @@
 """Project retained operational evidence into the negotiated review response."""
 
 from decimal import Decimal
+from itertools import count
 import json
 
 from pipeline.contracts import PolicyState
@@ -213,14 +214,95 @@ def _available(review, presentation, attempt, context, tokens, terminology):
                                for item, wire in zip(output.items, receipt["itemRows"], strict=True)]
 
 
-def project_retained_local_image_review_v1(*, context, attempt, method, expected_dimensions):
+def _reconstructed_available(review, presentation, reconstruction, context, tokens, terminology):
+    output = reconstruction.output
+    receipt = presentation["receipt"]
+    review.update(methodVersion=output.extractor_version, methodReadiness="POLICY_APPLIED",
+                  receiptDisposition=reconstruction.disposition)
+    top = (output.store_name, output.purchase_date, output.receipt_total)
+    fields = [(field, wire, None) for field, wire in zip(top, receipt["receiptFields"], strict=True)]
+    for item, row in zip(output.items, receipt["itemRows"], strict=True):
+        fields.extend((field, wire, row["rowId"]) for field, wire in zip(item.fields, row["fields"], strict=True))
+    candidate_numbers = count(1)
+    for field, wire, row_id in fields:
+        role = wire["role"]
+        original = reconstruction.originals.get(field.field_id)
+        raw = original.value if original else None
+        original_tokens = [tokens[token] for token in original.source_token_ids] if original else []
+        original_status = original.status.value if original else "MISSING"
+        original_reason = "No original extraction for this field." if raw is None else None
+        changed = (raw, original_tokens, original_status) != (
+            wire["originalAutomaticValue"], wire["sourceTokenIds"], wire["status"])
+        if not changed:
+            original_reason = wire["absenceReason"]
+        selected_value = wire["originalAutomaticValue"]
+        original_id = f"cand-v1-{context.alias_namespace}-{next(candidate_numbers)}"
+        selected_id = f"cand-v1-{context.alias_namespace}-{next(candidate_numbers)}" if changed else original_id
+        probability = reconstruction.probabilities.get(field.field_id)
+        eligible = probability is not None and probability >= 0.80
+        reason = ("NO_SUPPORTED_CANDIDATE" if probability is None
+                  else "RECONSTRUCTED_SOURCE_FIELD" if changed else "RETAINED_SOURCE_FIELD")
+        retailer = {
+            "status": "UNAVAILABLE" if role in ("STORE_NAME", "ITEM_DESCRIPTION") else "NOT_APPLICABLE",
+            "retailerId": None, "sourceReferences": [], "reason": "PUBLIC_RESOURCE_TRACE_UNAVAILABLE",
+        }
+        price = {
+            "status": "PRICE_UNAVAILABLE" if row_id else "NOT_APPLICABLE",
+            "reason": "PUBLIC_RESOURCE_TRACE_UNAVAILABLE", "observedUnitPriceMyr": None,
+            "priceBasis": None, "bandLowMyr": None, "bandHighMyr": None, "ruleId": None,
+            "resourceReference": None, "entryIds": [], "sourceTokenIds": [],
+        }
+        alternatives = []
+        if changed and selected_value is not None:
+            alternatives.append({
+                "candidateId": selected_id, "value": selected_value, "canonicalValue": wire["presentationValue"],
+                "candidateStatus": "SCORING_ELIGIBLE", "constraintReasons": [],
+                "replacementSupport": ["OCR_SOURCE_EVIDENCE"], "preliminaryRank": 1,
+                "sourceTokenIds": wire["sourceTokenIds"], "sourceReferences": [{
+                    "sourceKind": "SOURCE_TOKEN_OR_NEIGHBOUR", "reference": f"origin-{selected_id}",
+                    "observedValue": None, "sourceTokenIds": wire["sourceTokenIds"],
+                    "characterSpans": [], "resourceReference": None,
+                }],
+                **_probability(probability), "retailerEvidence": retailer, "priceEvidence": price,
+            })
+        review["fields"].append({
+            "fieldId": wire["fieldId"], "itemRowId": row_id, "role": role,
+            "optionalWhenMissing": role == "UNIT_PRICE",
+            "originalB2": {
+                "c0CandidateId": original_id, "status": original_status, "value": raw,
+                "canonicalValue": canonical_value(role, raw), "absenceReason": original_reason,
+                "sourceTokenIds": original_tokens, "nativeConfidence": original.confidence if original else None,
+                "candidateStatus": "SCORING_ELIGIBLE" if raw is not None else "CONSTRAINT_REJECTED",
+                "constraintReasons": [] if raw is not None else ["ORIGINAL_VALUE_UNAVAILABLE"],
+                **_probability(None if changed else probability),
+            },
+            "selectedPreReview": {
+                "candidateId": selected_id, "status": wire["status"], "value": selected_value,
+                "canonicalValue": wire["presentationValue"], "absenceReason": wire["absenceReason"],
+                "sourceTokenIds": wire["sourceTokenIds"], "changedFromC0": changed,
+            },
+            "fieldDisposition": "AUTO_ACCEPTED" if eligible else "REVIEW_REQUIRED",
+            "automaticCommitPermitted": eligible, **_probability(probability),
+            "probabilityUnavailableReason": reason if probability is None else None,
+            "unresolvedConflict": False, "suspicionReasons": [], "correctionReason": reason,
+            "developmentRecommendation": None, "retailerEvidence": retailer, "priceEvidence": price,
+            "alternativeCandidates": alternatives,
+        })
+    retailer_id = terminology.retailer_id(output.store_name.value) if terminology is not None else None
+    review["pantryMappings"] = [_pantry(item, row, terminology, retailer_id)
+                               for item, row in zip(output.items, receipt["itemRows"], strict=True)]
+
+
+def project_retained_local_image_review_v1(*, context, attempt, method, expected_dimensions,
+                                           reconstruction_terminology=None):
     presentation_bytes = project_retained_local_image_presentation_v1(context=context, attempt=attempt)
     presentation = json.loads(presentation_bytes)
     outcome = presentation["outcome"]
     review = None
     if outcome["status"] != "PROCESSING_UNAVAILABLE":
         review = {"methodId": METHOD, "methodVersion": None, "methodReadiness": "NOT_EVALUATED",
-                  "receiptDisposition": "FALLBACK_NO_UPDATE", "failure": None, "region": method.region,
+                  "receiptDisposition": "FALLBACK_NO_UPDATE", "failure": None,
+                  "region": method.region if method is not None else None,
                   "ocrEvidence": None, "fields": [], "pantryMappings": []}
         tokens = {}
         if attempt.adapted_source is not None and attempt.image_dimensions is not None:
@@ -235,7 +317,12 @@ def project_retained_local_image_review_v1(*, context, attempt, method, expected
                            for t in source_tokens],
             }
         if outcome["status"] == "RESULT_AVAILABLE":
-            _available(review, presentation, attempt, context, tokens, method.resources.terminology)
+            terminology = method.resources.terminology if method is not None else None
+            if attempt.reconstruction is None:
+                _available(review, presentation, attempt, context, tokens, terminology)
+            else:
+                _reconstructed_available(review, presentation, attempt.reconstruction, context, tokens,
+                                         reconstruction_terminology)
         elif outcome["status"] == "PROCESSING_FAILED":
             code = outcome["failure"]["code"]
             if code == "PRESENTATION_PROJECTION_FAILURE" and attempt.proposed_failure is not None:

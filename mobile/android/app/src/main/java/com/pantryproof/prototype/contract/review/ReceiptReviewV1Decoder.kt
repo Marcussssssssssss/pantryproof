@@ -42,6 +42,7 @@ internal object ReceiptReviewV1Decoder {
         j.obj("methodId", "methodVersion", "methodReadiness", "receiptDisposition", "failure", "region", "ocrEvidence", "fields", "pantryMappings")
         j["methodId"].enum("PROPOSED_RECEIPT_V1")
         val methodVersion = j["methodVersion"].textOrNull()
+        val reconstructed = methodVersion == "pantryproof-proposed-v2-retailer-row-repair-v1"
         val readiness = j["methodReadiness"].enum<ReviewReadiness>()
         val disposition = j["receiptDisposition"].enum<ReceiptDisposition>()
         val failure = j["failure"].nullable {
@@ -59,7 +60,7 @@ internal object ReceiptReviewV1Decoder {
         j["ocrEvidence"].require(ocr != null || presentation.sourceEvidence?.tokenIds.isNullOrEmpty(), REVIEW_REFERENCE)
         j["fields"].require(fields.size == expected.size, REVIEW_REFERENCE, "fields must follow presentation order")
         val evidence = ReviewEvidenceReader(ocr?.tokens.orEmpty())
-        val fieldReader = ReviewFieldReader(evidence, readiness)
+        val fieldReader = ReviewFieldReader(evidence, readiness, reconstructed)
         val mapped = fields.mapIndexed { i, field -> fieldReader.read(field, expected[i].first, expected[i].second) }
             .immutableReviewList()
         val rows = receipt?.itemRows.orEmpty()
@@ -69,7 +70,7 @@ internal object ReceiptReviewV1Decoder {
         when (presentation.outcome.status) {
             PresentationOutcomeStatus.RESULT_AVAILABLE -> {
                 val producer = presentation.automaticExtraction?.producer
-                j["methodVersion"].require(methodVersion == "proposed-receipt-research-v1" &&
+                j["methodVersion"].require((methodVersion == "proposed-receipt-research-v1" || reconstructed) &&
                     producer?.producerVersion == methodVersion, REVIEW_STATE)
                 val required = when (producer?.producerId) {
                     "PROPOSED_RECEIPT_V1" -> ReviewReadiness.POLICY_APPLIED
@@ -77,9 +78,11 @@ internal object ReceiptReviewV1Decoder {
                     else -> j["methodReadiness"].fail(REVIEW_STATE, "unsupported presentation producer")
                 }
                 j["methodReadiness"].require(readiness == required, REVIEW_STATE)
+                j["methodReadiness"].require(!reconstructed || required == ReviewReadiness.POLICY_APPLIED, REVIEW_STATE)
                 val expectedDisposition = when {
                     readiness == ReviewReadiness.NOT_READY -> ReceiptDisposition.UNVERIFIED_DRAFT
                     mapped.any { it.disposition == FieldDisposition.REVIEW_REQUIRED } -> ReceiptDisposition.REVIEW_REQUIRED
+                    reconstructed && rows.isEmpty() -> ReceiptDisposition.REVIEW_REQUIRED
                     else -> ReceiptDisposition.AUTO_RESOLVED
                 }
                 j["receiptDisposition"].require(disposition == expectedDisposition, REVIEW_STATE)

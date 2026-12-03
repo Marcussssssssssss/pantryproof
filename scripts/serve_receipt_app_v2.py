@@ -2,6 +2,7 @@
 
 import argparse
 from datetime import datetime, timedelta, timezone
+from dataclasses import replace
 from hashlib import sha256
 import os
 from pathlib import Path
@@ -10,6 +11,7 @@ import sys
 from threading import Event
 
 from scripts.serve_local_ocr import backend, configured_backend, receipt_service
+from pipeline.native_local_image_provider_v0 import ProfiledLocalImageOcrRequest, RasterPreparationProfile
 
 
 _ROOT = Path(__file__).resolve().parents[1]
@@ -31,6 +33,17 @@ def configured_proposed_method():
     if method.verification is None:
         raise ValueError("A fitted application verification profile is required")
     return method
+
+
+def profiled_receipt_ocr(provider):
+    """Preserve the reconstruction study's Windows raster preparation."""
+    def recognize(request, context):
+        profiled = ProfiledLocalImageOcrRequest(
+            request.presentation, request.content_type, request.encoded_image,
+            request.image_sha256, request.gate_result_id, RasterPreparationProfile.MEDIAN_STRETCH_BGR8_V1,
+        )
+        return replace(provider(profiled, context), request=request)
+    return recognize
 
 
 def _report(message):
@@ -110,6 +123,8 @@ def main(argv=None):
     parser.add_argument("--wifi-address")
     parser.add_argument("--wifi-identity", type=Path)
     parser.add_argument("--show-wifi-pairing", action="store_true")
+    parser.add_argument("--runtime-assets", type=Path,
+                        default=_ROOT / "local_workspace/row-repair-runtime")
     args = parser.parse_args(argv)
     if bool(args.wifi_address) != bool(args.wifi_identity):
         parser.error("Wi-Fi requires an address and a TLS identity path.")
@@ -127,8 +142,13 @@ def main(argv=None):
             tls, pin, created = wifi_identity(args.wifi_identity, token)
             wifi = address, tls
             show_wifi_pairing |= created
-        refused = "The Price-Verified Self-Correction Pipeline or PriceCatcher resource could not be loaded."
-        method = configured_proposed_method()
+        refused = "Provision the pinned Proposed Pipeline model and retailer resources first."
+        from pipeline.on_device_receipt import load_review_terminology
+        from pipeline.proposed.row_repair_runtime import RowRepairRuntime
+
+        reconstruction = RowRepairRuntime.from_files(
+            args.runtime_assets / "row_repair_model.json", args.runtime_assets / "retailer_resources.json")
+        terminology = load_review_terminology((_ROOT / "resources/receipt_pricecatcher_kl_v1.json").read_bytes())
         refused = "The pinned Python environment or local PP-OCRv6 models could not be loaded."
         provider, _ = configured_backend(application_development=True)
         refused = "The companion could not listen on port 8765. Check the port and the computer's Wi-Fi IPv4 address."
@@ -143,8 +163,9 @@ def main(argv=None):
                 if show_wifi_pairing:
                     print(f"Wi-Fi pairing  {url} {pin} {token.decode('ascii')}", flush=True)
 
-        with receipt_service(provider, method, token, attempt_observer=_report_attempt,
-                             request_admission=_report_admission) as service:
+        with receipt_service(profiled_receipt_ocr(provider), None, token, attempt_observer=_report_attempt,
+                             request_admission=_report_admission, reconstruction=reconstruction,
+                             review_terminology=terminology) as service:
             backend.http.serve_bounded(service, active=active.is_set, revoke=active.clear,
                                        on_bound=announce, wifi=wifi)
     except KeyboardInterrupt:
