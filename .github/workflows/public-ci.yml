@@ -33,7 +33,7 @@ jobs:
           pillow==12.3.0 pyyaml==6.0.2 cryptography==50.0.2
       - name: Run backend regression tests
         run: >-
-          python -m pytest -q
+          python -m pytest -q --basetemp "$env:RUNNER_TEMP/pantryproof-pytest"
           tests/test_on_device_receipt.py
           tests/test_backend_local_image_receipt_v0.py
           tests/test_receipt_correction_v1.py
