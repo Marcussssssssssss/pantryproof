@@ -16,6 +16,9 @@ from pipeline.native_local_image_provider_v0 import (
     NativeLocalImageCompletionV0,
     NativeLocalImageProviderV0,
     NativeLocalImageStatusV0,
+    ProfiledLocalImageOcrRequest,
+    RasterPreparationProfile,
+    _prepare_frame,
 )
 from pipeline.presentation_v1.local_image_projection_v0 import LocalImagePresentationContextV0
 
@@ -242,3 +245,155 @@ def test_executor_exception_proves_neither_termination_nor_cleanup():
     provider = NativeLocalImageProviderV0(executor)
     _refuses("NATIVE_TEARDOWN_UNCONFIRMED", provider, _request(), _context())
     _refuses("PROCESSOR_UNAVAILABLE", provider, _request(), _context())
+
+
+def _profiled(request, profile=RasterPreparationProfile.MEDIAN_STRETCH_BGR8_V1):
+    return ProfiledLocalImageOcrRequest(request.presentation, request.content_type, request.encoded_image,
+                                        request.image_sha256, request.gate_result_id, profile)
+
+
+def _encoded(image):
+    with BytesIO() as stream:
+        image.save(stream, format="PNG")
+        return stream.getvalue()
+
+
+def test_legacy_profile_byte_oracle_and_explicit_selection():
+    with Image.new("RGBA", (3, 1)) as image:
+        image.putdata([(10, 20, 30, 255), (3, 5, 7, 0), (10, 90, 170, 128)])
+        request = _request(_encoded(image))
+    expected = bytes((30, 20, 10, 255, 255, 255, 212, 172, 132))
+    for selected in (request, _profiled(request, RasterPreparationProfile.WHITE_BGR8_V0)):
+        frame, encoded, presentation = _prepare_frame(selected, _context())
+        assert presentation is request.presentation and encoded is request.encoded_image
+        assert frame.preparation_profile.value == "white-bgr8-v0"
+        assert frame.packed_bgr8 == expected
+        assert frame.binding.bgr8_sha256 == sha256(expected).hexdigest()
+
+
+@pytest.mark.parametrize("invalid", [None, "unapproved", 1])
+def test_unsupported_profile_refused_before_decode(monkeypatch, invalid):
+    from pipeline import native_local_image_provider_v0 as module
+
+    monkeypatch.setattr(module, "_png_for_decoding", lambda *_: pytest.fail("unexpected decoding"))
+    _refuses("INVALID_ADMITTED_REQUEST", NativeLocalImageProviderV0(_unexpected_executor),
+             _profiled(_request(), invalid), _context())
+
+
+@pytest.mark.parametrize("background,impulse", [(50, 255), (200, 0)])
+def test_median_removes_isolated_noise_before_stretch(background, impulse):
+    with Image.new("L", (9, 9), background) as image:
+        image.putpixel((4, 4), impulse)
+        request = _request(_encoded(image))
+    legacy = _prepare_frame(request, _context())[0]
+    assert legacy.packed_bgr8[120:123] == bytes([impulse]) * 3
+    enhanced = _prepare_frame(_profiled(request), _context())[0]
+    assert enhanced.packed_bgr8 == bytes([background]) * (9 * 9 * 3)
+    assert enhanced.binding.bgr8_sha256 != legacy.binding.bgr8_sha256
+
+
+@pytest.mark.parametrize("size,level", [((1, 1), 0), ((1, 7), 255), ((7, 1), 114),
+                                       ((t09.MAX_IMAGE_DIMENSION, t09.MAX_IMAGE_DIMENSION), 71)])
+def test_flat_rasters_keep_levels_and_dimensions(size, level):
+    with Image.new("L", size, level) as image:
+        frame = _prepare_frame(_profiled(_request(_encoded(image))), _context())[0]
+    assert (frame.binding.width, frame.binding.height) == size
+    assert frame.packed_bgr8 == bytes([level]) * (3 * size[0] * size[1])
+
+
+def test_replicated_border_median_on_two_by_two_image():
+    with Image.new("L", (2, 2)) as image:
+        image.putdata([10, 20, 30, 40])
+        frame = _prepare_frame(_profiled(_request(_encoded(image))), _context())[0]
+    # Clamping gives medians [20, 20, 30, 30] before the global stretch.
+    assert frame.packed_bgr8 == bytes([0] * 6 + [255] * 6)
+
+
+def test_palette_transparency_is_composited_before_enhancement():
+    with Image.new("P", (9, 3)) as image:
+        image.putpalette([0, 0, 0, 80, 80, 80, 170, 170, 170] + [0] * (768 - 9))
+        image.info["transparency"] = bytes([0, 128, 255])
+        image.putdata(([0] * 3 + [1] * 3 + [2] * 3) * 3)
+        frame = _prepare_frame(_profiled(_request(_encoded(image))), _context())[0]
+    # Effective grays are 255, 167 and 170. Stretch [167,255] with nearest rounding.
+    assert frame.packed_bgr8 == (bytes([255] * 9 + [0] * 9 + [9] * 9)) * 3
+
+
+@pytest.mark.parametrize("profile", tuple(RasterPreparationProfile))
+def test_both_providers_receive_the_same_bound_raster(tmp_path, monkeypatch, profile):
+    from pipeline.subprocess_ocr_provider import SubprocessOcrProvider
+
+    # Generated acquisition precedes the crop. Only the submitted crop crosses the provider boundary.
+    with Image.new("RGB", (11, 9), (19, 40, 18)) as original:
+        for y in range(7):
+            for x in range(9):
+                original.putpixel((x + 1, y + 1), (100 + x // 3, 140 + min(y // 2, 2), 37))
+        acquired = _encoded(original)
+        with original.crop((1, 1, 10, 8)) as cropped:
+            submitted = _encoded(cropped)
+    acquired_sha = sha256(acquired).hexdigest()
+    request = _profiled(_request(submitted), profile)
+    captured = []
+    payload = {"rec_texts": ["GENERATED"], "rec_boxes": [[2, 1, 5, 3]]}
+
+    def native(frame, context):
+        captured.append(frame)
+        return _complete(frame, payload)
+
+    def conventional(frame, context, scratch):
+        captured.append(frame)
+        return {"bgr8_sha256": sha256(frame.packed_bgr8).hexdigest(), "payload": payload}
+
+    subprocess_provider = SubprocessOcrProvider("unused", "unused", "unused", scratch_dir=tmp_path)
+    monkeypatch.setattr(subprocess_provider, "_run", conventional)
+    for provider in (NativeLocalImageProviderV0(native), subprocess_provider):
+        retained = provider(request, _context())
+        assert retained.request is request and retained.image_sha256 == sha256(submitted).hexdigest()
+        assert retained.payload["rec_boxes"] == ((2, 1, 5, 3),)
+    expected = bytearray()
+    for y in range(7):
+        for x in range(9):
+            if profile is RasterPreparationProfile.WHITE_BGR8_V0:
+                expected.extend((37, 140 + min(y // 2, 2), 100 + x // 3))
+            else:
+                levels = (0, 128, 255)
+                expected.extend((37, levels[min(y // 2, 2)], levels[x // 3]))
+    native_frame, conventional_frame = captured
+    assert native_frame == conventional_frame == _prepare_frame(request, _context())[0]
+    for frame in captured:
+        assert frame.preparation_profile is profile and type(frame.packed_bgr8) is bytes
+        assert frame.packed_bgr8 == expected
+        binding = frame.binding
+        assert (binding.width, binding.height) == (9, 7)
+        assert (binding.request_id, binding.image_id, binding.attempt_id) == ("req-t12", "img-t12", "gat-t12")
+        assert binding.encoded_sha256 == request.image_sha256 == sha256(submitted).hexdigest()
+        assert binding.bgr8_sha256 == sha256(expected).hexdigest()
+        assert len({acquired_sha, binding.encoded_sha256, binding.bgr8_sha256}) == 3
+
+
+@pytest.mark.parametrize("interruption", ["cancel", "deadline"])
+def test_interruption_during_enhancement_prevents_ocr(monkeypatch, interruption):
+    budget = _context()
+    now = [monotonic()]
+    monkeypatch.setattr(t10, "monotonic", lambda: now[0])
+    median = Image.Image.filter
+
+    def interrupt(image, filter):
+        filtered = median(image, filter)
+        if interruption == "cancel":
+            budget.cancel_event.set()
+        else:
+            now[0] = budget.deadline
+        return filtered
+
+    monkeypatch.setattr(Image.Image, "filter", interrupt)
+    code = "CANCELLED" if interruption == "cancel" else "DEADLINE_EXCEEDED"
+    _refuses(code, NativeLocalImageProviderV0(_unexpected_executor), _profiled(_request()), budget)
+
+
+def test_enhanced_profile_enforces_existing_admission_bounds():
+    provider = NativeLocalImageProviderV0(_unexpected_executor)
+    _refuses("INVALID_ADMITTED_IMAGE", provider,
+             _profiled(_request(_png((t09.MAX_IMAGE_DIMENSION + 1, 1)))), _context())
+    _refuses("INVALID_ADMITTED_REQUEST", provider,
+             _profiled(_request(b"x" * (t09.MAX_IMAGE_BYTES + 1))), _context())

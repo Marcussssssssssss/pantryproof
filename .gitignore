@@ -71,3 +71,10 @@ data/SROIE2019/
 /config/prototype_manifest.draft.json
 *.apk
 *.aab
+
+local_workspace/
+data/working/m4_listener/tests-*/
+.pytest_cache/
+__pycache__/
+
+reports/

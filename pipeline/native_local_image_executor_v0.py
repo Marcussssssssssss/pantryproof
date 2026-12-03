@@ -12,6 +12,7 @@ from __future__ import annotations
 from ctypes import Structure, byref, c_size_t, sizeof
 from ctypes import wintypes as wt
 from dataclasses import asdict, dataclass, replace
+from enum import IntEnum
 from hashlib import sha256
 import json
 import os
@@ -25,7 +26,7 @@ from types import SimpleNamespace
 from typing import Protocol
 
 from pipeline.backend_local_image_receipt_v0 import (
-    LocalImageProcessingContextV0, _capture_processing_context, _snapshot_payload,
+    LocalImageProcessingContextV0, _capture_processing_context, _prototype_ocr_diagnostic, _snapshot_payload,
 )
 from pipeline.native_local_image_provider_v0 import (
     NativeLocalImageBindingV0, NativeLocalImageCompletionV0, NativeLocalImageInputV0,
@@ -55,6 +56,22 @@ _BOOTSTRAP = (
     "sys.path.extend(sys.argv[3:3+n]); sys.argv=[script,*sys.argv[3+n:]]; "
     "runpy.run_path(script,run_name='__main__')"
 )
+
+
+class _WorkerFailureStage(IntEnum):
+    """Private prototype worker exit codes. The terminal frame stays unchanged."""
+
+    WORKER_FRAME = 41
+    RUNTIME_IMPORT = 42
+    MODEL_INITIALIZATION = 43
+    NDARRAY_VALIDATION = 44
+    PROVIDER_EXECUTION = 45
+    PROVIDER_RESULT = 46
+    WORKER_RESOURCE_CLOSE = 47
+    WORKER_OFFLINE_GUARD = 48
+    WORKER_DEADLINE = 49
+    WORKER_MEMORY = 50
+    WORKER_TRANSPORT = 51
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -270,9 +287,10 @@ class _JobAccounting(Structure):
 class _WindowsAttempt:
     """Own one atomically assigned, one-process Windows job and private pipe."""
 
-    def __init__(self, profile, controls, cancel, *, development=False):
+    def __init__(self, profile, controls, cancel, *, development=False, prototype=False):
         self.profile, self.controls = profile, controls
         self.development = development
+        self.prototype = prototype
         self.cancel = controls.monitor_cancellation(cancel) if development else cancel
         self.nonce = token_hex(16)
         self.win = None
@@ -284,6 +302,8 @@ class _WindowsAttempt:
         self.violation = False
         self.exit_code = None
         self.forced = False
+        self.failure_stage = "HOST_CONTROLS"
+        self.peak_job_bytes = None
 
     def _registered(self):
         if self.process.handle:
@@ -340,7 +360,7 @@ class _WindowsAttempt:
             api.FILE_FLAG_OVERLAPPED | 0x00110000, 0,
         )
         operation = _Overlapped()
-        operation.event = api.CreateEvent(None, True, False, None)
+        operation.event = win.open_io_event()
         self.pipe.pending = operation, None
         connected = win.ConnectNamedPipe(handle, byref(operation))
         error = 0 if connected else win.last_error()
@@ -364,6 +384,7 @@ class _WindowsAttempt:
             raise HostError("Native runtime authority refused.")
         self.monitoring = True
         self._require_host_evidence(self.controls.before_launch(self.profile, deadline))
+        self.failure_stage = "NATIVE_PINS"
         for pin in pins:
             self._check(deadline)
             _verify_file(pin, deadline)
@@ -374,15 +395,19 @@ class _WindowsAttempt:
             "detector": self.profile.detector[0].path, "recognizer": self.profile.recognizer[0].path,
             "scratch": launch.working_directory,
         }, _MAX_METADATA_BYTES)
+        self.failure_stage = "NATIVE_JOB_SETUP"
         self.win = _Win32()
         self._open_job()
+        self.failure_stage = "NATIVE_PIPE_SETUP"
         self._open_pipe()
         self._check(deadline)
         argv = [
             launch.executable, "-I", "-S", "-B", "-c", _BOOTSTRAP,
             self.profile.worker.path, str(len(launch.import_paths)), *launch.import_paths,
-            "--t13-worker", str(self.peer), str(os.getpid()), str(deadline),
+            "--prototype-worker" if self.prototype else "--t13-worker",
+            str(self.peer), str(os.getpid()), str(deadline),
         ]
+        self.failure_stage = "NATIVE_PROCESS_LAUNCH"
         self.win.launch_suspended(launch, argv, self.peer, self.stdio, self.job, self.process)
         self._close(self, "peer")  # The parent must release its client copy for EOF.
         self._close(self, "stdio")
@@ -391,18 +416,42 @@ class _WindowsAttempt:
             raise HostError("Native process registration unconfirmed.")
         self.win.verify_process(registered, launch.executable)
         self.win.require_job(registered.handle, self.job)
+        self.failure_stage = "HOST_CONTROLS"
         self._require_host_evidence(self.controls.suspended_process(registered, self.profile, deadline))
         self._check(deadline)
+        self.failure_stage = "NATIVE_PROCESS_RESUME"
         if self.win.ResumeThread(self.process.thread) != 1:
             raise HostError("Native process resume refused.")
         self._close(self.process, "thread")
+        self.failure_stage = "HOST_WORKER_INPUT"
         self.pipe.send(bootstrap, deadline)
         self.pipe.send(frame.packed_bgr8, deadline)
+        self.failure_stage = "HOST_WORKER_TERMINAL"
         status, payload = _terminal(self.pipe.receive(_MAX_TERMINAL_BYTES, deadline), self.nonce, frame.binding)
         if self.pipe.receive(_MAX_TERMINAL_BYTES, deadline) is not None:
             raise HostError("Multiple native terminal frames.")
         self._check(deadline)
         return status, payload
+
+    def report_failure(self, terminal, *, teardown_failed=False):
+        stage = self.failure_stage
+        if self.stopped and type(self.exit_code) is int:
+            exit_code = self.exit_code & 0xFFFFFFFF
+            # Forced termination uses code 1. Other observed exits can still
+            # describe a worker that died before the host received its frame.
+            try:
+                stage = _WorkerFailureStage(exit_code).name
+            except ValueError:
+                if exit_code in (0xC0000017, 0xC000012D):
+                    stage = "NATIVE_MEMORY_EXIT"
+                elif exit_code not in (0, 1, 2):
+                    stage = "NATIVE_ABNORMAL_EXIT"
+                elif exit_code == 2 and stage in ("HOST_WORKER_INPUT", "HOST_WORKER_TERMINAL"):
+                    stage = "WORKER_STARTUP_OR_CHANNEL"
+        _prototype_ocr_diagnostic("WORKER_FAILED" if terminal and stage == "HOST_WORKER_TERMINAL" else stage,
+                                  peak_job_bytes=self.peak_job_bytes)
+        if teardown_failed:
+            _prototype_ocr_diagnostic("NATIVE_TEARDOWN")
 
     def _wait_stopped(self, deadline, *, cancellable=False):
         while monotonic_ns() < deadline:
@@ -443,6 +492,15 @@ class _WindowsAttempt:
                 self.stopped = False
             if not self.stopped:
                 return False
+        if self.prototype and self.job is not None and self.peak_job_bytes is None:
+            try:
+                observed = _ExtendedLimits()
+                if self.win.QueryInformationJobObject(
+                    self.job, _EXTENDED_JOB_INFORMATION, byref(observed), sizeof(observed), None,
+                ):
+                    self.peak_job_bytes = observed.peak_job_memory
+            except Exception:
+                pass  # This observation is diagnostic only.
         clean = True
         if self.monitoring:
             try:
@@ -541,7 +599,8 @@ class SupervisedNativeLocalImageExecutorV0:
                 return _refusal(binding)
 
             if self.development or self.prototype:
-                attempt = _WindowsAttempt(self.profile, self.controls, cancel, development=True)
+                attempt = _WindowsAttempt(self.profile, self.controls, cancel, development=True,
+                                          prototype=self.prototype)
             else:
                 attempt = _WindowsAttempt(self.profile, self.controls, cancel)
             status, payload = NativeLocalImageStatusV0.FAILED, None
@@ -549,6 +608,11 @@ class SupervisedNativeLocalImageExecutorV0:
             try:
                 status, payload = attempt.dispatch(frame, pins, work_deadline)
                 terminal = True
+            except (TimeoutError, InterruptedError, MemoryError) as exc:
+                if self.prototype:
+                    attempt.failure_stage = ("NATIVE_DEADLINE" if isinstance(exc, TimeoutError) else
+                                             "NATIVE_CANCELLED" if isinstance(exc, InterruptedError) else
+                                             "HOST_MEMORY")
             except Exception:
                 pass
             finally:
@@ -561,6 +625,11 @@ class SupervisedNativeLocalImageExecutorV0:
                         except Exception:
                             pass  # Keep the job and handles for the independent monitor.
             if _QUARANTINED is attempt:
+                if self.prototype:
+                    if terminal and status is NativeLocalImageStatusV0.COMPLETED:
+                        _prototype_ocr_diagnostic("NATIVE_TEARDOWN", peak_job_bytes=attempt.peak_job_bytes)
+                    else:
+                        attempt.report_failure(terminal, teardown_failed=True)
                 return _refusal(binding, NativeLocalImageStatusV0.FAILED,
                                 stopped=attempt.stopped, clean=attempt.cleaned)
             try:
@@ -571,6 +640,10 @@ class SupervisedNativeLocalImageExecutorV0:
             except Exception:
                 publishable = False
             if not publishable or status is not NativeLocalImageStatusV0.COMPLETED:
+                if self.prototype:
+                    if terminal and status is NativeLocalImageStatusV0.COMPLETED:
+                        attempt.failure_stage = "NATIVE_RESULT_DISCARDED"
+                    attempt.report_failure(terminal)
                 return _refusal(binding, NativeLocalImageStatusV0.FAILED)
             return NativeLocalImageCompletionV0(binding, status, True, True, payload)
         finally:

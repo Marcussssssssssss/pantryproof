@@ -3,6 +3,8 @@
 from dataclasses import asdict, replace
 from hashlib import sha256
 import json
+import os
+import sys
 from threading import Event
 from time import monotonic
 from types import SimpleNamespace
@@ -16,6 +18,7 @@ from pipeline.native_local_image_provider_v0 import (
     NativeLocalImageBindingV0, NativeLocalImageInputV0, NativeLocalImageProviderV0,
     NativeLocalImageStatusV0,
 )
+from scripts import native_local_image_worker_v0 as worker
 from tests.test_native_local_image_provider_v0 import _request
 
 
@@ -190,6 +193,110 @@ def test_native_failure_has_no_recognition(approved):
     result = executor(_frame(), _context())
     assert result.status is NativeLocalImageStatusV0.FAILED
     assert result.payload is None and result.native_stopped and result.cleanup_confirmed
+
+
+def test_pipe_setup_releases_allocated_handles_when_event_creation_fails():
+    attempt = t13._WindowsAttempt(None, None, Event())
+    api = Mock(GENERIC_READ=4, GENERIC_WRITE=8, OPEN_EXISTING=3, FILE_FLAG_OVERLAPPED=0x40000000)
+    attempt.win = Mock(api=api)
+    attempt.win.open_pipe.return_value = 20
+    attempt.win.api.CreateFile.return_value = 21
+    attempt.win.open_io_event.side_effect = t13.HostError("Worker channel event unavailable.")
+
+    with pytest.raises(t13.HostError, match="event unavailable"):
+        attempt._open_pipe()
+
+    assert attempt.pipe.pending is None
+    attempt.win.ConnectNamedPipe.assert_not_called()
+    deadline = t13.monotonic_ns() + 1_000_000_000
+    assert attempt.finish(deadline, deadline, graceful=False)
+    assert attempt.pipe is attempt.peer is attempt.stdio is None
+    assert [args.args for args in attempt.win.api.CloseHandle.call_args_list] == [(21,), (20,)]
+    attempt.win.CancelIoEx.assert_not_called()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Requires Windows named-pipe APIs")
+def test_windows_pipe_setup_and_bidirectional_overlapped_transfer():
+    deadline = t13.monotonic_ns() + 5_000_000_000
+    attempt = t13._WindowsAttempt(None, None, Event())
+    attempt.win = t13._Win32()
+    peer = None
+    try:
+        attempt._open_pipe()
+        assert not os.get_handle_inheritable(attempt.pipe.handle)
+        assert not os.get_handle_inheritable(attempt.peer)
+        assert not os.get_handle_inheritable(attempt.stdio)
+        assert attempt.win.pipe_pid(attempt.peer, server=True) == os.getpid()
+        peer = t13._Pipe(attempt.win, attempt.peer, 128, Event())
+        attempt.pipe.send(b"pipe test to peer", deadline)
+        assert peer.receive(128, deadline) == b"pipe test to peer"
+        peer.send(b"pipe test to server", deadline)
+        assert attempt.pipe.receive(128, deadline) == b"pipe test to server"
+        assert peer.pending is attempt.pipe.pending is None
+    finally:
+        if peer is not None and peer.close(deadline):
+            attempt.peer = None
+        assert attempt.finish(deadline, deadline, graceful=False)
+        assert attempt.pipe is attempt.peer is attempt.stdio is None
+
+
+@pytest.mark.parametrize(("mode", "failure", "expected"), [
+    ("--prototype-worker", RuntimeError, t13._WorkerFailureStage.MODEL_INITIALIZATION),
+    ("--prototype-worker", MemoryError, t13._WorkerFailureStage.WORKER_MEMORY),
+    ("--prototype-worker", TimeoutError, t13._WorkerFailureStage.WORKER_DEADLINE),
+    ("--t13-worker", RuntimeError, 0),
+])
+def test_worker_reports_fixed_stage_without_changing_failure_frame(monkeypatch, mode, failure, expected):
+    frame = _frame()
+    nonce = "a" * 32
+    metadata = t13._pack({
+        "version": t13._FRAME_VERSION, "dispatch": nonce, "binding": asdict(frame.binding),
+        "configuration": "config/OCR.yaml", "detector": f"{t13.probe._DETECTOR}/model",
+        "recognizer": f"{t13.probe._RECOGNIZER}/model", "scratch": "scratch",
+    }, t13._MAX_METADATA_BYTES)
+    pipe = Mock()
+    pipe.receive.side_effect = [metadata, frame.packed_bgr8]
+    monkeypatch.setattr(worker, "_Win32", lambda: Mock(pipe_pid=Mock(return_value=7)))
+    monkeypatch.setattr(worker, "_Pipe", lambda *_: pipe)
+    monkeypatch.setattr(worker, "_local_path", lambda _: True)
+    monkeypatch.setattr(worker, "_same_path", lambda *_: True)
+    monkeypatch.setattr(worker, "os", SimpleNamespace(set_handle_inheritable=Mock()))
+    monkeypatch.setattr(worker, "sys", SimpleNamespace(platform="win32",
+                        flags=SimpleNamespace(isolated=True, no_site=True), dont_write_bytecode=True))
+
+    def fail_recognition(frame, profile, scratch, deadline, observation):
+        observation.stage = t13._WorkerFailureStage.MODEL_INITIALIZATION
+        raise failure("private provider data")
+
+    monkeypatch.setattr(worker, "_recognize", fail_recognition)
+    assert worker._worker_main([mode, "5", "7", str(t13.monotonic_ns() + 10**9)]) == expected
+    payload, _ = pipe.send.call_args.args
+    assert t13._terminal(payload, nonce, frame.binding) == (NativeLocalImageStatusV0.FAILED, None)
+    assert b"private provider data" not in payload
+
+
+@pytest.mark.parametrize(("code", "forced", "stage"), [
+    (t13._WorkerFailureStage.PROVIDER_EXECUTION.value, False, "PROVIDER_EXECUTION"),
+    (0xC000012D, True, "NATIVE_MEMORY_EXIT"),
+    (1, True, "HOST_WORKER_TERMINAL"),
+])
+def test_host_diagnostic_reports_only_fixed_stage_and_job_peak(capsys, code, forced, stage):
+    attempt = t13._WindowsAttempt(None, None, None, prototype=True)
+    attempt.failure_stage = "HOST_WORKER_TERMINAL"
+    attempt.stopped, attempt.forced, attempt.exit_code = True, forced, code
+    attempt.peak_job_bytes = 12345
+    attempt.report_failure(False)
+    assert capsys.readouterr().err == f"PROTOTYPE_OCR_DIAGNOSTIC {stage} peak_job_bytes=12345\n"
+
+
+def test_prototype_decode_diagnostic_and_legacy_silence(capsys):
+    def fail(*_):
+        raise t10.LocalImageProcessingRefusal("INVALID_ADMITTED_IMAGE")
+
+    for prototype in (False, True):
+        with pytest.raises(ValueError, match="OCR failed"):
+            t10._recognize(fail, None, _context(), prototype=prototype)
+    assert capsys.readouterr().err == "PROTOTYPE_OCR_DIAGNOSTIC PNG_DECODE\n"
 
 
 def test_clean_host_completion_composes_through_original_t12_adapter(approved):

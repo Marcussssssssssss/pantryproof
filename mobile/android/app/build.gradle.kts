@@ -8,6 +8,11 @@ plugins {
 android {
     namespace = "com.pantryproof.prototype"
     compileSdk = 36
+    val t09UsbLoopback = providers.gradleProperty("t09UsbLoopback").orNull == "true"
+
+    buildFeatures {
+        buildConfig = true
+    }
 
     defaultConfig {
         applicationId = "com.pantryproof.prototype"
@@ -15,6 +20,7 @@ android {
         targetSdk = 36
         versionCode = 1
         versionName = "0.1.0"
+        buildConfigField("String", "T09_HOST", "\"10.0.2.2\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         testInstrumentationRunnerArguments["clearPackageData"] = "true"
@@ -37,6 +43,10 @@ android {
         create("t09Live") {
             initWith(getByName("debug"))
             applicationIdSuffix = ".t09live"
+            val host = if (t09UsbLoopback) "127.0.0.1" else "10.0.2.2"
+            buildConfigField("String", "T09_HOST", "\"$host\"")
+            manifestPlaceholders["t09NetworkSecurityConfig"] =
+                if (t09UsbLoopback) "@xml/t09_usb_network_security_config" else "@xml/t09_network_security_config"
         }
     }
 

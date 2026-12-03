@@ -316,6 +316,15 @@ class ContractTests(unittest.TestCase):
         )
         self.assertEqual(PolicyState.FALLBACK_NO_UPDATE, fallback.state)
 
+    def test_technical_failure_preserves_the_actual_insufficient_gate(self) -> None:
+        gate = self.evidence(SourceEvidenceDecision.INSUFFICIENT).gate_result
+        failed = PreResolutionDisposition(PolicyState.FAILED, gate, FailureStage.PRE_RESOLUTION, "OCR_FAILED")
+        self.assertIs(failed.gate_result, gate)
+        for stage, reason in ((None, "OCR_FAILED"), (FailureStage.INVENTORY_PERSISTENCE, "OCR_FAILED"),
+                              (FailureStage.PRE_RESOLUTION, None)):
+            with self.assertRaises(ValueError):
+                PreResolutionDisposition(PolicyState.FAILED, gate, stage, reason)
+
     def test_accepted_alternative_requires_candidate(self) -> None:
         with self.assertRaises(ValueError):
             CorrectionEvidence(

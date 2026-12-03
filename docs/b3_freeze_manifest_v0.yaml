@@ -10,21 +10,21 @@ algorithm:
   public_api: "apply_b3(b2_result: B2ExtractionResult) -> B3Result"
   contract_version: "0"
   implementation_commit: null
-  implementation_sha256: null
+  implementation_sha256: "dc8dd5b2f7f4b558e47312f23e83a527d08b417539c7a9e016c2e084638580a4"
   configuration_sha256: null
-  manifest_sha256: null
+  manifest_sha256: "1778b06774c4b8507a25137d5f07d77327ffcae14acaa6763bf4fbe1ebad06c2"
   hash_status: >-
-    Intentionally unset while this provisional implementation is uncommitted
-    and not frozen for held-out evaluation.
+    The source is Git-tracked with the accepted R01-A working-tree modification.
+    Provisional byte identities are recorded. Formal freeze and commit identity remain pending.
   training_status: "NOT_APPLICABLE"
   learned_parameters: false
 
 required_upstream:
   extractor_identifier: "B2-layout-graph-v0"
-  implementation_sha256: null
-  manifest_sha256: null
+  implementation_sha256: "31eee8c4505e537532c424c958b2a35887a6ee7de615ba963dac3023e23363a2"
+  manifest_sha256: "c62327b79fc8c49243fe801361d53032444c9820510da0d48fc97be7ec62766f"
   hash_status: >-
-    Required for formal freeze but intentionally unset during provisional
+    Exact upstream byte identities are bound during provisional
     implementation.
   input_wrapper: "B2ExtractionResult"
   invokes_extract_b2: false
@@ -39,7 +39,7 @@ source_gate:
   insufficient_branch: >-
     Return no B3 ReceiptOutput, preserve the original FALLBACK_NO_UPDATE
     disposition, and execute no downstream rules.
-  structurally_partial_or_failed_b2_output: "retained in automatic evaluation"
+  structurally_partial_or_failed_b2_output: "retained as structured pre-review output with the original extraction status"
 
 output_contract:
   wrapper: "B3Result"
@@ -98,30 +98,28 @@ public_types:
     - "parse_positive_quantity"
     - "parse_money"
 
+rule_precondition: "Validate B2 result, source branch and upstream version before structured processing."
 rule_order:
   - sequence: 1
-    rule: "validate exact B2 result and source branch"
+    rule: "Normalize store text then item descriptions in B2 row order."
   - sequence: 2
-    rule: "normalize extracted store and item-description text"
+    rule: "Parse purchase date."
   - sequence: 3
-    rule: "parse and normalize extracted purchase date"
+    rule: "Parse item quantities in B2 row order."
   - sequence: 4
-    rule: "parse and normalize extracted item quantities"
+    rule: "Parse unit price then line total for each B2 row, then receipt total."
   - sequence: 5
-    rule: "parse and normalize extracted monetary fields"
+    rule: "Scan adjustments in original source-token tuple order, retaining exact amount spans."
   - sequence: 6
-    rule: "scan complete single-token adjustment evidence"
+    rule: "Compute and record PRE_CORRECTION item and observed-receipt arithmetic."
   - sequence: 7
-    rule: "compute PRE_CORRECTION arithmetic diagnostics"
+    rule: "Consider source-supported corrections for mismatched items in B2 row order."
   - sequence: 8
-    rule: >-
-      in B2 item order discover then conditionally apply each item candidate;
-      rebuild, recheck receipt arithmetic, then discover and conditionally
-      apply a receipt-total candidate
+    rule: "Rebuild interim output and recheck receipt arithmetic before considering receipt-total correction."
   - sequence: 9
-    rule: "compute FINAL arithmetic diagnostics"
+    rule: "Rebuild final output, compute and record FINAL arithmetic."
   - sequence: 10
-    rule: "validate original/transformed provenance and source slices"
+    rule: "Build original/final field relationships in B2 field order and validate the result and evidence."
 
 rule_identifiers:
   - "B3-TEXT-NORMALIZE"
@@ -162,7 +160,27 @@ normalization:
   retailer_abbreviation_expansion: "DISABLED"
   spelling_or_product_identity_guessing: "DISABLED"
 
+# Flags are the effective CPython re.Pattern.flags (32 = UNICODE, 34 = UNICODE | IGNORECASE).
+# Each literal key refers to the exact expanded pattern in literal_grammars, including any anchors.
+compiled_regex:
+  _YEAR_FIRST_DATE_RE: {literal: year_first_date, flags: 32, calls: [fullmatch]}
+  _NUMERIC_DATE_RE: {literal: numeric_date, flags: 32, calls: [fullmatch]}
+  _DAY_MONTH_NAME_RE: {literal: day_month_name, flags: 34, calls: [fullmatch]}
+  _MONTH_NAME_DAY_RE: {literal: month_name_day, flags: 34, calls: [fullmatch]}
+  _QUANTITY_RE: {literal: quantity, flags: 32, calls: [fullmatch]}
+  _MONEY_RE: {literal: money, flags: 34, calls: [fullmatch]}
+  _MONEY_SCAN_RE: {literal: money_scan, flags: 34, calls: [finditer]}
+  _CURRENCY_MARKER_TOKEN_RE: {literal: currency_marker_token, flags: 34, calls: [fullmatch]}
+  _UNSUPPORTED_CURRENCY_MARKER_TOKEN_RE: {literal: unsupported_currency_marker_token, flags: 34, calls: [fullmatch]}
+  _ADJUSTMENT_RE: {literal: adjustment, flags: 34, calls: [fullmatch]}
+  _PROMOTION_RE: {literal: promotion, flags: 34, calls: [search]}
+  _WEIGHT_QUANTITY_RE: {literal: weight_quantity, flags: 34, calls: [finditer]}
+  _WEIGHT_DENOMINATOR_RE: {literal: weight_denominator, flags: 34, calls: [finditer]}
+inline_regex:
+  unsupported_currency_context_suffix: {flags: 32, call: search}
+
 literal_grammars:
+  quantity_number: '(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?'
   year_first_date: '(?P<year>\d{4})-(?P<month>\d{1,2})-(?P<day>\d{1,2})'
   numeric_date: '(?P<first>\d{1,2})(?P<separator>[/-])(?P<second>\d{1,2})(?P=separator)(?P<year>\d{4})'
   english_month: 'JAN(?:UARY)?|FEB(?:RUARY)?|MAR(?:CH)?|APR(?:IL)?|MAY|JUN(?:E)?|JUL(?:Y)?|AUG(?:UST)?|SEP(?:TEMBER)?|OCT(?:OBER)?|NOV(?:EMBER)?|DEC(?:EMBER)?'
@@ -272,6 +290,16 @@ decimal_arithmetic:
     Each operation uses a fresh local Context whose precision is derived from
     all accepted operand digit counts; ambient process Decimal precision and
     rounding settings are not inputs.
+  precision_formula: "max(28, sum(max(1, len(v.as_tuple().digits)) for v in operands) + len(operands) + 4)"
+  context_operands:
+    quantization: "value and currency quantum"
+    multiplication: "quantity and unit price"
+    summation: "all observed line-total operands, starting at Decimal('0'); empty sum returns zero directly"
+    difference: "rounded expected value and observed value"
+  comparison: >-
+    Compare raw expected to observed first. Otherwise quantize only expected to
+    0.01 with ROUND_HALF_UP. Compare rounded expected to observed, then take
+    abs(rounded_expected - observed) and compare inclusively with 0.01.
   exact_operations:
     - "parse"
     - "multiply before currency quantization"
@@ -337,6 +365,8 @@ weighted_goods:
 
 adjustments:
   scan_scope: "one complete immutable OCR token only"
+  scan_order: "Original source tuple order. Accepted observations receive contiguous zero-based adjustment IDs."
+  evidence_span: "Half-open offsets of the amount group in original token text, including a printed currency prefix but excluding the separate sign."
   split_token_layout_grouping: "DISABLED"
   labels:
     subtract:
@@ -432,6 +462,13 @@ candidate_policy:
     currency marker/context, signs, parentheses, labels, and other enclosing
     text. Retain separate approved currency-marker slices from the same target
     boundary.
+  standalone_marker_classification: >-
+    NFKC-normalize and strip the token for classification. Test RM, MYR and $
+    first (case-insensitive). Only on a miss apply the generic unsupported
+    marker rule, which vetoes USD. RM and MYR share one group; $ is distinct.
+    Conflicting groups or a marker referenced by another monetary role veto
+    the target. A marker can support multiple amount tokens within its role.
+    Slice the original marker between its leading and trailing whitespace.
   candidate_must_differ_from_current_canonical_value: true
   arithmetic_corroboration_outcomes:
     - "RAW_EXACT_MATCH"
@@ -467,6 +504,13 @@ diagnostic_codes:
   CORRECTION_APPLIED: "one directly supported non-vetoed candidate was applied"
 
 provenance:
+  research_original_value: "original B2 value from the same B3 field transformation"
+  research_prediction: "final pre-review B3 value"
+  research_binding: "receipt, OCR digest, field, method scope and execution configuration"
+  research_field_evidence: "digest-bound source token IDs, rule events, candidates and diagnostics"
+  research_probability: null
+  research_commit_permission: "frozen field decision recorded separately from receipt disposition"
+  historical_missing_original: "B3 correction recall, precision and harm unavailable"
   source_slice_offsets: "half-open offsets into OcrSourceToken.original_text"
   normalized_offsets_used_as_source_offsets: false
   original_b2_result_retained: true
@@ -491,9 +535,15 @@ provenance:
 
 evaluation_policy:
   no_abstention: true
-  ambiguous_outputs_remain_automatic: true
-  incomplete_outputs_remain_automatic: true
-  review_required: "DISABLED"
+  extractor_output_stage: "PRE_REVIEW_AUTOMATIC for structured output"
+  extractor_status: "Retains B2 receipt extraction status and each field status, including MISSING and UNRESOLVED."
+  extractor_review_routing: "B3 itself returns no review decision for structured output."
+  common_receipt_disposition: >-
+    The common evaluation rule permits extracted fields and routes missing or
+    unresolved fields to review. Any field review or common structural
+    completeness issue routes the receipt to REVIEW_REQUIRED. All fields
+    permitted and no structural issue yields AUTO_RESOLVED.
+  automatic_coverage: "Auto-resolved receipts divided by all eligible receipts, including review, fallback and pre-resolution failure."
   user_or_oracle_substitution: "DISABLED"
   selective_verification: "DISABLED"
   ground_truth_candidate_selection: "DISABLED"

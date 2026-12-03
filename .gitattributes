@@ -3,3 +3,5 @@
 /tests/fixtures/receipt_presentation_v1/review_v1/** -text
 /docs/review_contract.md -text
 /docs/prototype_runtime.md -text
+/config/application_development_v1.json text eol=lf
+/resources/receipt_pricecatcher_kl_v1.json text eol=lf

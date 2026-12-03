@@ -1,9 +1,13 @@
 package com.pantryproof.prototype.data
 
-/** Trusted, process-local enablement. The Activity separately checks the installed variant. */
+import com.pantryproof.prototype.BuildConfig
+import java.net.InetAddress
+
+/** The companion credential is process-local and can be reused for explicit submissions. */
 internal object T09ProcessingConfig {
-    const val HOST = "10.0.2.2"
+    const val HOST = BuildConfig.T09_HOST
     const val PORT = 8765
+    val usesUsbCompanion = HOST == "127.0.0.1"
     private val bearerSyntax = Regex("[0-9a-f]{64}")
     private var pending: Session? = null
 
@@ -19,6 +23,12 @@ internal object T09ProcessingConfig {
         private var token: String? = credential
 
         fun credential(): String? = token
+
+        fun address(): InetAddress = InetAddress.getByAddress(when (host) {
+            "127.0.0.1" -> byteArrayOf(127, 0, 0, 1)
+            "10.0.2.2" -> byteArrayOf(10, 0, 2, 2)
+            else -> error("Unapproved T09 development origin.")
+        })
 
         fun clear() { token = null }
     }

@@ -1773,16 +1773,12 @@ def _direct_money_candidates(
         token = token_by_id[token_id]
         normalized_token = unicodedata.normalize("NFKC", token.original_text).strip()
         approved = _CURRENCY_MARKER_TOKEN_RE.fullmatch(normalized_token)
-        unsupported = _UNSUPPORTED_CURRENCY_MARKER_TOKEN_RE.fullmatch(
-            normalized_token
-        )
-        if approved is None and unsupported is None:
+        if approved is None:
+            if _UNSUPPORTED_CURRENCY_MARKER_TOKEN_RE.fullmatch(normalized_token):
+                unsupported_marker = True
             continue
         if token_id in other_reference_ids:
             shared_ambiguity = True
-            unsupported_marker = True
-            continue
-        if unsupported is not None:
             unsupported_marker = True
             continue
         marker = _currency_marker(approved.group())

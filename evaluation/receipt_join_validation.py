@@ -2,8 +2,16 @@
 
 from __future__ import annotations
 
-from evaluation.manifest_schema import EvaluationManifest
-from evaluation.manifest_validation import validate_evaluation_manifest
+from hashlib import sha256
+import json
+from pathlib import Path
+
+from evaluation.manifest_schema import (
+    EvaluationManifest,
+    HOME_RECEIPT_M1_CONNECTIVITY_POLICY_ID,
+    serialize_evaluation_manifest,
+)
+from evaluation.manifest_validation import ManifestValidationError, validate_evaluation_manifest
 from evaluation.prediction_schema import EvaluationRunScope, PredictionBundle
 from evaluation.prediction_validation import validate_prediction_bundle
 from evaluation.receipt_join_schema import (
@@ -27,6 +35,71 @@ from evaluation.reference_validation import (
     validate_evaluation_ready_receipt,
     validate_reference_collection,
 )
+
+
+# Approved by MC-RESEARCH03-P001-DOWNSTREAM-POLICY-INTEGRATION-RELEASE-20261202-01.
+_HOME_RECEIPT_MANIFEST_ID = "HomeReceipt-M1-143-EvaluationManifest"
+_HOME_RECEIPT_DATASET_VERSION = "sha256:eda1cc71c075d5a8a4e526b9ddb522517c155467127af5eb66167f248464bda0"
+_HOME_RECEIPT_MANIFEST_SHA256 = "9283404bb175df139d1e3b365a08bfd4a6899da03074e7d6edcf347cc7267259"
+_HOME_RECEIPT_POLICY_SOURCE = "evaluation/home_receipt_m1_connectivity_v1.py"
+_HOME_RECEIPT_POLICY_SHA256 = "22f1a4c6f610fd457e0de2fd3c5911f9fd9d389e4c991ecb0dfcd71566a1631b"
+_HOME_RECEIPT_VALIDATOR_SHA256 = "7e3ad2df75ecb25e13a0ba80cf644e7209f4403728383f018be35bcb305ff95f"
+_HOME_RECEIPT_VALIDATOR_SOURCES = (
+    _HOME_RECEIPT_POLICY_SOURCE,
+    "evaluation/manifest_schema.py",
+    "evaluation/manifest_validation.py",
+    "evaluation/reference_schema.py",
+    "evaluation/research_files.py",
+)
+_HOME_RECEIPT_POLICY_SPECIFICATION = "config/home_receipt_m1_partition_connectivity_v1.json"
+
+
+def _verify_home_receipt_validator_identity() -> None:
+    root = Path(__file__).resolve().parents[1]
+    try:
+        source_hashes = {
+            name: sha256((root / name).read_bytes()).hexdigest()
+            for name in _HOME_RECEIPT_VALIDATOR_SOURCES
+        }
+        specification_hash = sha256((root / _HOME_RECEIPT_POLICY_SPECIFICATION).read_bytes()).hexdigest()
+    except OSError as error:
+        raise ManifestValidationError("Cannot read the approved HomeReceipt validator inputs.") from error
+
+    if source_hashes[_HOME_RECEIPT_POLICY_SOURCE] != _HOME_RECEIPT_POLICY_SHA256:
+        raise ManifestValidationError("HomeReceipt policy implementation SHA-256 mismatch.")
+    identity = {
+        "policy_id": HOME_RECEIPT_M1_CONNECTIVITY_POLICY_ID,
+        "schema": "pantryproof-connectivity-validator-identity-v1",
+        "sha256_by_path": source_hashes,
+        "specification_sha256": specification_hash,
+    }
+    canonical_identity = json.dumps(identity, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    if sha256(canonical_identity).hexdigest() != _HOME_RECEIPT_VALIDATOR_SHA256:
+        raise ManifestValidationError("HomeReceipt validator semantic SHA-256 mismatch.")
+
+
+def validate_downstream_manifest(manifest: EvaluationManifest) -> None:
+    """Validate the approved HomeReceipt manifest or apply the legacy rules."""
+    if not isinstance(manifest, EvaluationManifest):
+        raise TypeError("manifest must be an EvaluationManifest.")
+
+    policy = manifest.grouping_policy_reference
+    if policy == HOME_RECEIPT_M1_CONNECTIVITY_POLICY_ID:
+        _verify_home_receipt_validator_identity()
+        # The canonical serializer dispatches to the explicitly named policy.
+        canonical = serialize_evaluation_manifest(manifest).encode("utf-8")
+        if sha256(canonical).hexdigest() != _HOME_RECEIPT_MANIFEST_SHA256:
+            raise ManifestValidationError("HomeReceipt canonical EvaluationManifest SHA-256 mismatch.")
+        return
+
+    policy_family = HOME_RECEIPT_M1_CONNECTIVITY_POLICY_ID.rsplit("-v", 1)[0]
+    if (
+        manifest.manifest_id == _HOME_RECEIPT_MANIFEST_ID
+        or manifest.dataset_version == _HOME_RECEIPT_DATASET_VERSION
+        or (isinstance(policy, str) and policy.casefold().startswith(policy_family.casefold()))
+    ):
+        raise ManifestValidationError("HomeReceipt requires the exact approved connectivity policy identity.")
+    validate_evaluation_manifest(manifest)
 
 
 class ReceiptJoinValidationError(ValueError):
@@ -210,7 +283,7 @@ def validate_receipt_join_set(
     if not isinstance(reference_receipts, tuple):
         raise TypeError("reference_receipts must be a tuple.")
 
-    validate_evaluation_manifest(manifest)
+    validate_downstream_manifest(manifest)
     validate_prediction_bundle(prediction_bundle, manifest=manifest)
     validate_reference_collection(
         reference_receipts, require_evaluation_ready=False

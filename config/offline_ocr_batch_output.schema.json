@@ -1,0 +1,129 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "PantryProof conventional offline OCR batch v1 output records",
+  "description": "Validate each JSONL line independently. The runner also enforces equal recognition array lengths, image-bound polygons and source identity.",
+  "oneOf": [
+    {"$ref": "#/$defs/row"},
+    {"$ref": "#/$defs/summary"},
+    {"$ref": "#/$defs/preflight"}
+  ],
+  "$defs": {
+    "sha": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "utc": {"type": "string", "format": "date-time", "pattern": "Z$"},
+    "scope": {"enum": ["smoke", "research"]},
+    "category": {"type": "string", "pattern": "^[A-Z][A-Z0-9_]*$"},
+    "pin": {
+      "type": "object",
+      "required": ["path", "sha256"],
+      "properties": {"path": {"type": "string", "minLength": 1}, "sha256": {"$ref": "#/$defs/sha"}}
+    },
+    "frame": {
+      "type": "object",
+      "required": ["sha256", "width", "height"],
+      "properties": {
+        "sha256": {"$ref": "#/$defs/sha"},
+        "width": {"type": "integer", "minimum": 1},
+        "height": {"type": "integer", "minimum": 1},
+        "byte_length": {"type": "integer", "minimum": 1}
+      },
+      "additionalProperties": false
+    },
+    "binding": {
+      "type": "object",
+      "required": ["image_id", "original", "processed_png", "bgr8"],
+      "properties": {
+        "image_id": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,95}$"},
+        "original": {"allOf": [{"$ref": "#/$defs/frame"}, {"required": ["byte_length"]}]},
+        "processed_png": {"$ref": "#/$defs/frame"},
+        "bgr8": {"$ref": "#/$defs/frame"}
+      }
+    },
+    "file": {
+      "allOf": [{"$ref": "#/$defs/pin"}, {"required": ["length"], "properties": {"length": {"type": "integer", "minimum": 1}}}]
+    },
+    "model": {
+      "type": "object",
+      "required": ["name", "installed_directory", "files"],
+      "properties": {
+        "name": {"enum": ["PP-OCRv6_medium_det", "PP-OCRv6_medium_rec"]},
+        "installed_directory": {"type": "string", "minLength": 1},
+        "files": {"type": "array", "minItems": 3, "maxItems": 3, "items": {"allOf": [{"$ref": "#/$defs/file"}, {"required": ["name"]}]}}
+      }
+    },
+    "environment": {
+      "type": "object",
+      "required": ["runtime", "configuration", "cpu", "models", "runtime_manifest"],
+      "properties": {
+        "runtime": {"type": "object", "required": ["host", "python_version", "python_build", "architecture", "packages", "launcher", "base_executable", "site_packages"]},
+        "configuration": {"$ref": "#/$defs/file"},
+        "cpu": {
+          "const": {"device": "cpu", "cpu_threads": 2, "enable_mkldnn": false, "use_doc_orientation_classify": false,
+            "use_doc_unwarping": false, "use_textline_orientation": false, "return_word_box": false}
+        },
+        "models": {"type": "object", "required": ["detector", "recognizer"], "properties": {"detector": {"$ref": "#/$defs/model"}, "recognizer": {"$ref": "#/$defs/model"}}},
+        "runtime_manifest": {"$ref": "#/$defs/pin"}
+      }
+    },
+    "recognition": {
+      "type": "object",
+      "required": ["rec_texts", "rec_scores", "rec_polys"],
+      "properties": {
+        "rec_texts": {"type": "array", "items": {"type": "string"}},
+        "rec_scores": {"type": "array", "items": {"type": ["number", "null"], "minimum": 0, "maximum": 1}},
+        "rec_polys": {"type": "array", "items": {"type": "array", "minItems": 3, "maxItems": 8, "items": {
+          "type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "number", "minimum": 0}
+        }}}
+      },
+      "additionalProperties": false
+    },
+    "row": {
+      "$ref": "#/$defs/binding",
+      "required": ["timestamp_utc", "duration_ns", "status", "error", "recognition", "environment", "source_manifest"],
+      "properties": {
+        "timestamp_utc": {"$ref": "#/$defs/utc"},
+        "duration_ns": {"type": ["integer", "null"], "minimum": 0},
+        "status": {"enum": ["COMPLETED", "FAILED", "NOT_RUN"]},
+        "error": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/category"}]},
+        "recognition": {},
+        "environment": {"$ref": "#/$defs/environment"},
+        "source_manifest": {"$ref": "#/$defs/pin"}
+      },
+      "if": {"properties": {"status": {"const": "COMPLETED"}}},
+      "then": {"properties": {"error": {"type": "null"}, "recognition": {"$ref": "#/$defs/recognition"}, "duration_ns": {"type": "integer"}}},
+      "else": {"properties": {"recognition": {"type": "null"}, "error": {"$ref": "#/$defs/category"}}},
+      "unevaluatedProperties": false
+    },
+    "summary": {
+      "type": "object",
+      "required": ["schema", "scope", "timestamp_utc", "total", "completed", "status", "halt_reason", "scratch_absent", "recognition_sha256", "preflight_sha256"],
+      "properties": {
+        "schema": {"const": "pantryproof-offline-ocr-batch-summary-v1"},
+        "scope": {"$ref": "#/$defs/scope"},
+        "timestamp_utc": {"$ref": "#/$defs/utc"},
+        "total": {"type": "integer", "minimum": 1},
+        "completed": {"type": "integer", "minimum": 0},
+        "status": {"enum": ["COMPLETED", "INCOMPLETE"]},
+        "halt_reason": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/category"}]},
+        "scratch_absent": {"type": "boolean"},
+        "recognition_sha256": {"$ref": "#/$defs/sha"},
+        "preflight_sha256": {"$ref": "#/$defs/sha"}
+      },
+      "additionalProperties": false
+    },
+    "preflight": {
+      "type": "object",
+      "required": ["schema", "status", "scope", "verified_at_utc", "input_manifest", "source_manifest", "environment", "images"],
+      "properties": {
+        "schema": {"const": "pantryproof-offline-ocr-batch-preflight-v1"},
+        "status": {"const": "PREFLIGHT_PASSED"},
+        "scope": {"$ref": "#/$defs/scope"},
+        "verified_at_utc": {"$ref": "#/$defs/utc"},
+        "input_manifest": {"$ref": "#/$defs/pin"},
+        "source_manifest": {"$ref": "#/$defs/pin"},
+        "environment": {"$ref": "#/$defs/environment"},
+        "images": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/binding"}}
+      },
+      "additionalProperties": false
+    }
+  }
+}

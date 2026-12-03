@@ -264,6 +264,7 @@ class _Win32:
         bind("GetNamedPipeServerProcessId", boolean, handle, pointer)
         bind("CreateNamedPipeW", handle, wt.LPCWSTR, dword, dword, dword, dword, dword, dword, pointer)
         bind("ConnectNamedPipe", boolean, handle, pointer)
+        bind("CreateEventW", handle, pointer, boolean, boolean, wt.LPCWSTR)
         bind("LocalFree", handle, handle)
         bind("ConvertStringSecurityDescriptorToSecurityDescriptorW", boolean, wt.LPCWSTR, dword,
              pointer, pointer, library=WinDLL("advapi32", use_last_error=True))
@@ -272,6 +273,14 @@ class _Win32:
         bind("WriteFile", boolean, handle, pointer, dword, pointer, pointer)
         bind("CancelIoEx", boolean, handle, pointer)
         bind("GetOverlappedResult", boolean, handle, pointer, pointer, boolean)
+
+    def open_io_event(self):
+        # CPython's _winapi does not expose CreateEvent. A NULL security
+        # attributes pointer keeps this unnamed, manual-reset event private.
+        event = self.CreateEventW(None, True, False, None)
+        if not event:
+            raise HostError("Worker channel event unavailable.")
+        return event
 
     def pipe_pid(self, handle, *, server):
         pid = wt.DWORD()
@@ -404,7 +413,7 @@ class _Pipe:
             raise HostError("Worker channel unavailable.")
         buffer = create_string_buffer(size) if data is None else create_string_buffer(data, size)
         operation = _Overlapped()
-        operation.event = self.win.api.CreateEvent(None, True, False, None)
+        operation.event = self.win.open_io_event()
         self.pending = operation, buffer
         action = self.win.ReadFile if data is None else self.win.WriteFile
         if action(self.handle, buffer, size, None, byref(operation)):
@@ -591,7 +600,7 @@ class WindowsWorkerHandle:
             api.FILE_FLAG_OVERLAPPED | 0x00110000, 0,  # SQOS present, identification only.
         )
         operation = _Overlapped()
-        operation.event = api.CreateEvent(None, True, False, None)
+        operation.event = win.open_io_event()
         # The peer is already connected. Any other outcome is a failed binding.
         self._pipe.pending = operation, None
         connected = win.ConnectNamedPipe(server, byref(operation))

@@ -9,11 +9,11 @@ algorithm:
   public_api: "extract_b1(source_evidence: ReceiptSourceEvidence) -> B1ExtractionResult"
   contract_version: "0"
   implementation_commit: null
-  implementation_sha256: null
-  manifest_sha256: null
+  implementation_sha256: "2a2fbd017a132452cc9e5f5112d5bfbba70f678d64392b4642572ad275cad1db"
+  manifest_sha256: "9856eb40669cc566f5b6cb548466ba4841f42e802db19b9b974f9efa1c951ec9"
   note: >-
-    Hashes and a commit are intentionally unset while this implementation is
-    uncommitted and not frozen for held-out evaluation.
+    The source is Git-tracked and clean at R01-C verification.
+    Provisional byte identities are recorded. Formal freeze and commit identity remain pending.
 
 input_contract:
   type: "ReceiptSourceEvidence"
@@ -58,12 +58,59 @@ numeric_constants:
     value: 1.0e-9
     probability_or_confidence: false
 
+# Flags are the effective CPython re.Pattern.flags (32 = UNICODE, 34 = UNICODE | IGNORECASE).
+# Each literal key refers to the exact expanded pattern in literal_grammars, including any anchors.
+compiled_regex:
+  _AMOUNT_RE: {literal: amount, flags: 34, calls: [finditer]}
+  _FULL_AMOUNT_RE: {literal: full_amount, flags: 34, calls: [fullmatch]}
+  _DATE_ANCHOR_RE: {literal: date_anchor, flags: 34, calls: [fullmatch]}
+  _STANDALONE_DATE_RE: {literal: standalone_date, flags: 34, calls: [fullmatch]}
+  _TOTAL_PREFIX_RE: {literal: total_prefix, flags: 34, calls: [match]}
+  _TOTAL_VALID_RE: {literal: total_valid, flags: 34, calls: [fullmatch]}
+  _NON_ITEM_ANCHOR_RE: {literal: non_item_anchor, flags: 34, calls: [match]}
+  _FINANCIAL_SUMMARY_RE: {literal: financial_summary, flags: 34, calls: [fullmatch]}
+  _MULTIPLIER_ITEM_RE: {literal: multiplier_item, flags: 34, calls: [fullmatch]}
+  _LABELED_QUANTITY_ITEM_RE: {literal: labeled_quantity_item, flags: 34, calls: [fullmatch]}
+  _UNMARKED_QUANTITY_ITEM_RE: {literal: unmarked_quantity_item, flags: 34, calls: [fullmatch]}
+  _PARTIAL_ITEM_RE: {literal: partial_item, flags: 34, calls: [fullmatch]}
+inline_regex:
+  iso_date: {flags: 32, call: fullmatch}
+  numeric_date: {flags: 32, call: fullmatch}
+  named_date: {flags: 32, call: fullmatch}
+month_numbers:
+  JAN: 1
+  JANUARY: 1
+  FEB: 2
+  FEBRUARY: 2
+  MAR: 3
+  MARCH: 3
+  APR: 4
+  APRIL: 4
+  MAY: 5
+  JUN: 6
+  JUNE: 6
+  JUL: 7
+  JULY: 7
+  AUG: 8
+  AUGUST: 8
+  SEP: 9
+  SEPTEMBER: 9
+  OCT: 10
+  OCTOBER: 10
+  NOV: 11
+  NOVEMBER: 11
+  DEC: 12
+  DECEMBER: 12
+
 literal_grammars:
+  full_amount: '^\s*(?:RM\s*|MYR\s*|\$\s*)?\d+(?:,\d{3})*\.\d{2}\s*$'
+  iso_date: '(\d{4})-(\d{1,2})-(\d{1,2})'
+  named_date: '(\d{1,2})\s+([A-Za-z]+)\s+(\d{4})'
   amount: '(?:RM\s*|MYR\s*|\$\s*)?\d+(?:,\d{3})*\.\d{2}'
   amount_sequence: '(?:RM\s*|MYR\s*|\$\s*)?\d+(?:,\d{3})*\.\d{2}(?:\s+(?:RM\s*|MYR\s*|\$\s*)?\d+(?:,\d{3})*\.\d{2})*'
   quantity: '\d+(?:\.\d+)?'
   date_anchor: '^\s*(?:DATE|PURCHASE\s+DATE|TRANSACTION\s+DATE)\b\s*[:#-]?\s*(?P<body>.*?)\s*$'
-  numeric_date: '^(?P<first>\d{1,2})(?P<separator>[/-])(?P<second>\d{1,2})(?P=separator)(?P<year>\d{4})$'
+  numeric_date: '(?P<first>\d{1,2})(?P<separator>[/-])(?P<second>\d{1,2})(?P=separator)(?P<year>\d{4})'
   standalone_date: '^\s*(?:\d{4}-\d{1,2}-\d{1,2}|\d{1,2}(?P<numeric_separator>[/-])\d{1,2}(?P=numeric_separator)\d{4}|\d{1,2}\s+(?:JAN(?:UARY)?|FEB(?:RUARY)?|MAR(?:CH)?|APR(?:IL)?|MAY|JUN(?:E)?|JUL(?:Y)?|AUG(?:UST)?|SEP(?:TEMBER)?|OCT(?:OBER)?|NOV(?:EMBER)?|DEC(?:EMBER)?)\s+\d{4})\s*$'
   total_prefix: '^\s*(?:GRAND\s+TOTAL|TOTAL)\b'
   total_valid: '^\s*(?:GRAND\s+TOTAL|TOTAL)\b\s*[:=]?\s*(?P<amounts>(?:RM\s*|MYR\s*|\$\s*)?\d+(?:,\d{3})*\.\d{2}(?:\s+(?:RM\s*|MYR\s*|\$\s*)?\d+(?:,\d{3})*\.\d{2})*)\s*$'
@@ -134,6 +181,15 @@ geometry:
     - "left edge"
     - "horizontal centre"
     - "token ID"
+  line_center: "Arithmetic mean of member vertical centres."
+  overlap_boundary: "A consecutive pair overlaps when current.left < previous.right - epsilon."
+  money_tie: >-
+    Collect amounts whose right edge differs from the greatest by at most epsilon.
+    If all tied amounts reference the same single region, take the latest text start.
+    Distinct tied reference sets leave the role unresolved with sorted unique references.
+  item_geometry: >-
+    Skip ambiguous clusters and overlaps involving anything other than two
+    complete money regions. A receipt-total line with any overlap is unsafe.
   horizontal_overlap: >-
     Unsafe for row assignment except between separate complete monetary regions,
     which proceed to the explicit equal-position tie rule.
@@ -141,7 +197,8 @@ geometry:
 
 role_assignment:
   store_name:
-    candidate: "safe alphabetic non-control, non-date, non-item line in upper zone"
+    candidate: "Alphabetic upper-zone line that passes the control and item exclusions."
+    header_grammar: "Generic alphabetic heading. No dedicated merchant-name or column-header expression."
     selection: "earliest frozen reading-order candidate"
     no_candidate: "MISSING"
     unsafe_earliest_candidate: "UNRESOLVED with available references"
@@ -149,6 +206,8 @@ role_assignment:
     candidate_sources:
       - "approved anchored complete line"
       - "complete standalone supported line outside detected item rows"
+    calendar_validation: "Strip outer whitespace. Validate integer year, month and day with datetime.date."
+    named_month_lookup: "Uppercase the complete ASCII word and look it up in month_numbers."
     supported_values:
       - "year-first YYYY-M-D with one- or two-digit month and day"
       - "numeric day/month or month/day using the same / or - separator twice"
@@ -162,6 +221,7 @@ role_assignment:
     no_candidate: "MISSING"
     invalid_or_calendar_ambiguous_observed_candidate: "UNRESOLVED"
     conflicting_valid_canonicals: "UNRESOLVED with all candidate references"
+    ambiguous_cluster_or_overlap: "Any affected date candidate makes the field UNRESOLVED with all candidate references."
     equivalent_valid_duplicates: "earliest in frozen reading order"
     output_normalization: "zero-padded ISO YYYY-MM-DD"
     repair: false
@@ -188,6 +248,14 @@ role_assignment:
     no_anchor: "MISSING"
     subtotal_is_anchor: false
     uses_item_arithmetic: false
+
+identity_and_receipt_status:
+  row_ids: "Internal visual lines are numbered from zero. Emitted items are numbered from one in reading order, with ID {receipt_id}:b1:item-{n}."
+  item_field_ids: "Append a colon and the lowercase field name with underscores converted to hyphens."
+  aggregation_population: "Store name, purchase date, receipt total, and every field of each emitted item."
+  FAILED: "Zero fields are EXTRACTED on the sufficient-source branch."
+  EXTRACTED: "At least one item exists and every field in the population is EXTRACTED."
+  PARTIAL: "At least one field is extracted and the complete-receipt condition is unmet."
 
 missing_and_unresolved:
   MISSING: "no supported observed candidate assigned; no value or confidence"

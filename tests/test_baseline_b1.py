@@ -4,7 +4,12 @@ from __future__ import annotations
 
 import ast
 import inspect
+import re
 import unittest
+from pathlib import Path
+from math import inf, nextafter
+
+import yaml
 
 import pipeline.baseline_b1 as baseline_b1
 from pipeline.baseline_b1 import (
@@ -701,6 +706,55 @@ class BaselineB1Tests(unittest.TestCase):
             )
         )
         self.assertEqual(("source_evidence",), tuple(inspect.signature(extract_b1).parameters))
+
+
+    def test_manifest_regex_literals_and_effective_flags(self) -> None:
+        path = Path(__file__).resolve().parents[1] / "docs" / "b1_freeze_manifest_v1.yaml"
+        manifest = yaml.safe_load(path.read_text(encoding="utf-8"))
+        grammar = manifest["literal_grammars"]
+        patterns = {name: obj for name, obj in vars(baseline_b1).items() if isinstance(obj, re.Pattern)}
+        self.assertEqual(set(patterns), set(manifest["compiled_regex"]))
+        for name, spec in manifest["compiled_regex"].items():
+            with self.subTest(pattern=name):
+                self.assertEqual(grammar[spec["literal"]], patterns[name].pattern)
+                self.assertEqual(spec["flags"], patterns[name].flags)
+        source = ast.parse(inspect.getsource(baseline_b1))
+        inline = set()
+        for call in ast.walk(source):
+            if not (isinstance(call, ast.Call) and isinstance(call.func, ast.Attribute)
+                    and isinstance(call.func.value, ast.Name) and call.func.value.id == "re"
+                    and call.func.attr in {"fullmatch", "search"}):
+                continue
+            self.assertEqual(2, len(call.args))
+            self.assertFalse(call.keywords)  # The inline calls use default Unicode flags.
+            literal = call.args[0].value
+            inline.add((call.func.attr, literal, re.compile(literal).flags))
+        self.assertEqual(inline, {(spec["call"], grammar[key], spec["flags"])
+                                  for key, spec in manifest["inline_regex"].items()})
+        self.assertEqual(baseline_b1._MONTHS, manifest["month_numbers"])
+        for name in ("amount", "quantity", "amount_sequence"):
+            self.assertEqual(getattr(baseline_b1, "_" + name.upper()), grammar[name])
+        self.assertEqual(("VALID", "2024-02-29"), baseline_b1._parse_date("29/02/2024"))
+        self.assertEqual(("INVALID", None), baseline_b1._parse_date("29/02/2024 elsewhere"))
+        self.assertTrue(baseline_b1._TOTAL_PREFIX_RE.match("TOTAL ERROR"))
+        self.assertIsNone(baseline_b1._TOTAL_VALID_RE.fullmatch("TOTAL ERROR"))
+
+    def test_region_epsilon_and_public_row_numbering(self) -> None:
+        epsilon = baseline_b1.B1_GEOMETRY_EPSILON
+        self.assertIsNone(baseline_b1._region(self.token("edge", "A", 0, 0, width=epsilon)))
+        self.assertIsNotNone(baseline_b1._region(self.token("above", "A", 0, 0, width=nextafter(epsilon, inf))))
+        tokens = self.simple_tokens()
+        first = self.output(self.evidence(tokens))
+        shuffled = self.output(self.evidence(tokens[1::2] + tokens[::2]))
+        self.assertEqual((first.store_name, first.purchase_date, first.items, first.receipt_total),
+                         (shuffled.store_name, shuffled.purchase_date, shuffled.items, shuffled.receipt_total))
+        self.assertEqual([f"{self.RECEIPT_ID}:b1:item-{n}" for n in (1, 2)], [r.row_id for r in shuffled.items])
+        lines = baseline_b1._reading_order_lines(tokens)
+        self.assertEqual(list(range(len(lines))), [line.index for line in lines])
+        self.assertEqual(ReceiptExtractionStatus.EXTRACTED, shuffled.extraction_status)
+        empty = self.output(self.evidence(()))
+        self.assertEqual(ReceiptExtractionStatus.FAILED, empty.extraction_status)
+        self.assertEqual(FieldStatus.MISSING, empty.store_name.status)
 
 
 if __name__ == "__main__":

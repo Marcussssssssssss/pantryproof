@@ -130,6 +130,15 @@ class ReceiptCandidate:
     output_token_ids: tuple[str, ...] = ()
 
     @property
+    def evidence_rank(self):
+        # Only evidence-bearing components of the existing non-price preliminary rank.
+        # The lexical/order suffix gives reproducibility, not independent support.
+        if self.preliminary_rank is None or not self.provenance:
+            return None
+        return (min(_PRIORITY[o.kind] for o in self.provenance),
+                str(self.similarity.normalize()) if self.similarity is not None else None, self.displacement)
+
+    @property
     def missing_mask(self) -> tuple[bool, ...] | None:
         return None if self.features is None else tuple(slot.value is None for slot in self.features)
 
@@ -144,6 +153,7 @@ class ReceiptFieldEvidence:
     recommended_candidate_id: str
     pre_review_preview: StructuredField
     proposal_limit_exceeded: bool = False
+    source_conflict: bool = False
 
     @property
     def c0(self) -> ReceiptCandidate:
@@ -557,7 +567,7 @@ def _decide(field, suspicion, candidates, exceeded, conflict):
     else:
         reason = "NO_SUPPORTED_ALTERNATIVE" if field.value is not None else "FIELD_VALUE_UNAVAILABLE"
     return ReceiptFieldEvidence(field, suspicion, candidates, recommendation, reason,
-                                choice.candidate_id, preview, exceeded)
+                                choice.candidate_id, preview, exceeded, conflict)
 
 
 def _regular_field(context, field, row_index, anchors, seeds):
@@ -696,6 +706,40 @@ def conflicting_numeric_changes(output, adjustments, fields, changed_ids, *, req
     return rejected
 
 
+def final_receipt_conflicts(correction, resources, projected, selected_ids):
+    """Recheck source-dependent price evidence and equations on the combined selections."""
+    output = replace_fields(correction.baseline.receipt_output, projected)
+    parsed = parse_generic_date(output.purchase_date.value or "")
+    purchased = date.fromisoformat(parsed.normalized_value) if parsed.state is B3ParseState.VALID else None
+    retailer = resources.terminology.retailer_id(output.store_name.value) if resources.terminology else None
+    context = _Context(output, correction.b3, correction.config, resources, correction.region,
+                       {t.token_id: t for t in output.source_evidence.tokens}, frozenset(), purchased, retailer)
+    rows = {row.row_id: i for i, row in enumerate(output.items)}
+    arithmetic, prices, price_disagreements = set(), set(), set()
+    informative = {PriceStatus.PRICE_SUPPORTED, PriceStatus.PRICE_CONFLICT}
+    for evidence in correction.fields:
+        original = evidence.original
+        field = projected[original.field_id]
+        row = rows.get(field.item_row_id)
+        checks = check_arithmetic(output, field, correction.b3.adjustments, row_index=row)
+        if any(check.outcome in CONTRADICTION for check in checks):
+            arithmetic.add(field.field_id)
+        # All eligible scores participated in selection. A changed competitor score
+        # can invalidate a winner even when the winner itself has unchanged inputs.
+        for candidate in evidence.candidates:
+            if candidate.price is None or candidate.audit_status is not Audit.SCORING_ELIGIBLE:
+                continue
+            operand = original if candidate is evidence.c0 else _substitute(
+                original, candidate.value, candidate.output_token_ids)
+            current = _price(context, original, operand, row)
+            if candidate.candidate_id == selected_ids[field.field_id] and current.status is PriceStatus.PRICE_CONFLICT:
+                price_disagreements.add(field.field_id)
+            if (current != candidate.price and
+                    (current.status in informative or candidate.price.status in informative)):
+                prices.add(field.field_id)
+    return arithmetic, prices, price_disagreements
+
+
 def _reconcile(context, decisions):
     rejected = conflicting_numeric_changes(
         context.output, context.b3.adjustments,
@@ -706,6 +750,54 @@ def _reconcile(context, decisions):
         decision, recommendation=Recommendation.REVIEW_REQUIRED, reason="JOINT_ARITHMETIC_CONFLICT",
         recommended_candidate_id=decision.c0.candidate_id, pre_review_preview=decision.original,
     ) if decision.original.field_id in rejected else decision for decision in decisions)
+
+
+def _receipt_inputs(baseline, b3, resources, config, region, adapter):
+    output = baseline.receipt_output
+    tokens = {token.token_id: token for token in output.source_evidence.tokens}
+    token_rows = defaultdict(set)
+    for field in ordered_fields(output):
+        for token_id in field.source_token_ids:
+            token_rows[token_id].add(field.item_row_id)
+    cross_row = frozenset(token_id for token_id, rows in token_rows.items() if len(rows) > 1)
+    context = _Context(output, b3, config, resources, region, tokens, cross_row)
+    anchors = find_receipt_anchors(output)
+    seeds = defaultdict(list)
+    for seed in adapter.b3_seeds:
+        seeds[seed.field_id].append(seed)
+
+    def run(ctx, field, row_index=None):
+        return _regular_field(ctx, field, row_index, anchors.get(field.field_id, ()),
+                              seeds[field.field_id])
+
+    return context, run
+
+
+def rebind_item_context(result, resources, store_value, date_value):
+    """Rebuild row evidence if provisional header selection changes its retailer or date."""
+    store, purchase_date = result.fields[:2]
+
+    def scope(store_text, date_text):
+        retailer = resources.terminology.retailer_id(store_text) if resources.terminology else None
+        parsed = parse_generic_date(date_text or "")
+        purchased = date.fromisoformat(parsed.normalized_value) if parsed.state is B3ParseState.VALID else None
+        return retailer, purchased
+
+    previous = scope(store.pre_review_preview.value if store.recommendation is not Recommendation.REVIEW_REQUIRED else None,
+                     purchase_date.pre_review_preview.value if purchase_date.recommendation is not Recommendation.REVIEW_REQUIRED else None)
+    retailer, purchased = scope(store_value, date_value)
+    if previous == (retailer, purchased):
+        return result
+    baseline, b3 = result.baseline, result.b3
+    context, run = _receipt_inputs(baseline, b3, resources, result.config, result.region,
+                                   adapt_b2_to_proposed(baseline, b3))
+    context = replace(context, retailer=retailer, purchased=purchased)
+    output = baseline.receipt_output
+    fields = _reconcile(context, (store, purchase_date,
+                        *(run(context, field, index) for index, row in enumerate(output.items) for field in row.fields),
+                        result.fields[-1]))
+    preview = replace_fields(output, {f.original.field_id: f.pre_review_preview for f in fields})
+    return replace(result, fields=fields, preview=replace(preview, extractor_version=VERSION))
 
 
 def correct_receipt_v1(
@@ -726,22 +818,7 @@ def correct_receipt_v1(
     output = baseline.receipt_output
     if output is None:
         return ReceiptCorrectionResult(baseline, b3, (), None, None, config, references, region)
-    tokens = {token.token_id: token for token in output.source_evidence.tokens}
-    token_rows = defaultdict(set)
-    for field in ordered_fields(output):
-        for token_id in field.source_token_ids:
-            token_rows[token_id].add(field.item_row_id)
-    cross_row = frozenset(token_id for token_id, rows in token_rows.items() if len(rows) > 1)
-    context = _Context(output, b3, config, resources, region, tokens, cross_row)
-    anchors = find_receipt_anchors(output)
-    seeds = defaultdict(list)
-    for seed in adapter.b3_seeds:
-        seeds[seed.field_id].append(seed)
-
-    def run(ctx, field, row_index=None):
-        return _regular_field(ctx, field, row_index, anchors.get(field.field_id, ()),
-                              seeds[field.field_id])
-
+    context, run = _receipt_inputs(baseline, b3, resources, config, region, adapter)
     store = run(context, output.store_name)
     date_trace = correct_purchase_date_v0(baseline, include_diagnostic_scores=False)
     purchase_date = _date_field(context, output.purchase_date, b3.receipt_output.purchase_date, date_trace)

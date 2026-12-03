@@ -1,8 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="t09_debug_configuration_title">Configure development processing</string>
-    <string name="t09_debug_configuration_instructions">Enter the temporary credential for one receipt processing session. You can then select a receipt image.</string>
-    <string name="t09_debug_bearer_hint">Ephemeral bearer credential</string>
+    <string name="t09_debug_configuration_title">Configure receipt processing</string>
+    <string name="t09_debug_configuration_instructions">Enter the temporary credential from the local companion. Return to Receipt preview and tap Process receipt when the companion is ready.</string>
+    <string name="t09_debug_bearer_hint">Temporary session credential</string>
     <string name="t09_debug_configure">Configure one session</string>
+    <string name="t09_debug_clear">Clear session credential</string>
     <string name="t09_debug_invalid_bearer">Enter 64 lowercase hexadecimal characters, without spaces or a prefix.</string>
+    <string name="usb_companion_instructions">Connect the phone to the Windows computer by USB and start the PantryProof companion. Enter the displayed code once, then return to Receipt preview and tap Process receipt. The app keeps the code in memory while it is running.</string>
+    <string name="usb_companion_code_hint">Companion connection code</string>
+    <string name="usb_companion_use_code">Use connection code</string>
+    <string name="usb_companion_clear_code">Forget connection code</string>
 </resources>

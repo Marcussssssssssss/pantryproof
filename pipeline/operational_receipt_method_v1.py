@@ -80,8 +80,11 @@ def decode_frozen_receipt_verification(value) -> ReceiptVerification:
         if (not _finite(margin) or not 0 <= margin <= 1
                 or any(type(row[name]) is not bool for name in ("pantry_relevant", "unresolved_conflict"))):
             raise ValueError("Frozen field verification settings refused.")
+        policy = _members(row["policy"], "acceptance_threshold force_review conflict_tolerance")
+        if policy["conflict_tolerance"] is None:
+            raise ValueError("Frozen verification requires an explicit conflict tolerance.")
         settings[ReceiptFieldName(role)] = FieldVerificationSettings(
-            **{**row, "policy": VerificationPolicy(**row["policy"])},
+            **{**row, "policy": VerificationPolicy(**policy)},
         )
 
     return ReceiptVerification(scorer, calibration, lambda field: settings[field.original.field_name])

@@ -16,6 +16,7 @@ from evaluation.reference_schema import to_json_compatible
 
 
 MANIFEST_SCHEMA_VERSION = "0"
+HOME_RECEIPT_M1_CONNECTIVITY_POLICY_ID = "HomeReceipt-M1-143-Transaction-Partition-Connectivity-v1"
 _IDENTIFIER_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]*$")
 
 
@@ -72,7 +73,7 @@ class CohortKind(str, Enum):
 
 
 class RelatedGroupKind(str, Enum):
-    """Declared relationship types that must remain partition-co-located."""
+    """Declared relationship and identity-provenance types."""
 
     TRANSACTION = "TRANSACTION"
     EXACT_DUPLICATE = "EXACT_DUPLICATE"
@@ -80,6 +81,7 @@ class RelatedGroupKind(str, Enum):
     ALTERNATE_CAPTURE = "ALTERNATE_CAPTURE"
     RELATED_RECORD = "RELATED_RECORD"
     CONTRIBUTOR = "CONTRIBUTOR"
+    HOUSEHOLD = "HOUSEHOLD"
 
 
 class FittingExclusionEvidenceState(str, Enum):
@@ -353,17 +355,28 @@ class EvaluationManifest:
                 f"This module implements manifest schema {MANIFEST_SCHEMA_VERSION}."
             )
 
-        from evaluation.manifest_validation import validate_evaluation_manifest
+        validate_manifest(self)
 
-        validate_evaluation_manifest(self)
+
+def validate_manifest(manifest: EvaluationManifest) -> None:
+    """Use the named study policy or the original manifest validation."""
+    from evaluation.manifest_validation import ManifestValidationError, validate_evaluation_manifest
+
+    if isinstance(manifest, EvaluationManifest):
+        if manifest.grouping_policy_reference == HOME_RECEIPT_M1_CONNECTIVITY_POLICY_ID:
+            from evaluation.home_receipt_m1_connectivity_v1 import validate_home_receipt_m1_manifest
+
+            validate_home_receipt_m1_manifest(manifest)
+            return
+        if any(group.kind is RelatedGroupKind.HOUSEHOLD for group in manifest.related_groups):
+            raise ManifestValidationError("Household provenance requires the HomeReceipt M1-143 connectivity policy.")
+    validate_evaluation_manifest(manifest)
 
 
 def serialize_evaluation_manifest(manifest: EvaluationManifest) -> str:
     """Validate and serialize a manifest in canonical identifier order."""
 
-    from evaluation.manifest_validation import validate_evaluation_manifest
-
-    validate_evaluation_manifest(manifest)
+    validate_manifest(manifest)
     payload = to_json_compatible(manifest)
     for key, identity_key in (
         ("partitions", "partition_id"),

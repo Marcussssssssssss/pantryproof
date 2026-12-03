@@ -4,7 +4,12 @@ from __future__ import annotations
 
 import ast
 import inspect
+import re
 import unittest
+from pathlib import Path
+from math import inf, nextafter
+
+import yaml
 
 import pipeline.layout_b2 as layout_b2
 from pipeline.contracts import (
@@ -634,6 +639,68 @@ class LayoutB2Tests(unittest.TestCase):
         self.assertTrue(
             all(row.pantry_product_identity is None for row in result.receipt_output.items)
         )
+
+
+    def test_manifest_regex_literals_and_effective_flags(self) -> None:
+        path = Path(__file__).resolve().parents[1] / "docs" / "b2_freeze_manifest_v0.yaml"
+        manifest = yaml.safe_load(path.read_text(encoding="utf-8"))
+        grammar = manifest["literal_grammars"]
+        patterns = {name: obj for name, obj in vars(layout_b2).items() if isinstance(obj, re.Pattern)}
+        self.assertEqual(set(patterns), set(manifest["compiled_regex"]))
+        for name, spec in manifest["compiled_regex"].items():
+            with self.subTest(pattern=name):
+                self.assertEqual(grammar[spec["literal"]], patterns[name].pattern)
+                self.assertEqual(spec["flags"], patterns[name].flags)
+        source = ast.parse(inspect.getsource(layout_b2))
+        inline = set()
+        for call in ast.walk(source):
+            if not (isinstance(call, ast.Call) and isinstance(call.func, ast.Attribute)
+                    and isinstance(call.func.value, ast.Name) and call.func.value.id == "re"
+                    and call.func.attr in {"fullmatch", "search"}):
+                continue
+            self.assertEqual(2, len(call.args))
+            self.assertFalse(call.keywords)  # The inline calls use default Unicode flags.
+            literal = call.args[0].value
+            inline.add((call.func.attr, literal, re.compile(literal).flags))
+        self.assertEqual(inline, {(spec["call"], grammar[key], spec["flags"])
+                                  for key, spec in manifest["inline_regex"].items()})
+        self.assertEqual(layout_b2._MONTHS, manifest["month_numbers"])
+        self.assertEqual(layout_b2._AMOUNT, grammar["amount"])
+        self.assertEqual(17, len(manifest["numeric_constants"]))
+        for name, spec in manifest["numeric_constants"].items():
+            self.assertEqual(getattr(layout_b2, name), spec["value"], name)
+        self.assertIsNone(layout_b2._AMOUNT_FULL_RE.fullmatch("tax 1.23"))
+        self.assertEqual("1.23", layout_b2._AMOUNT_FIND_RE.search("tax 1.23").group())
+        self.assertTrue(layout_b2._ANY_TOTAL_ANCHOR_RE.match("TOTAL ERROR"))
+        self.assertIsNone(layout_b2._TOTAL_ANCHOR_RE.fullmatch("TOTAL ERROR"))
+
+    def test_column_membership_inclusive_epsilon_and_tied_roles(self) -> None:
+        view, = layout_b2._build_layout_graph((self.token("amount", "1.00", -2, 0, width=2),)).views
+        tolerance = 1.0
+        boundary = tolerance + layout_b2.NUMERIC_TIE_EPSILON
+        for edge, expected in ((nextafter(boundary, 0), (0,)), (boundary, (0,)), (nextafter(boundary, inf), ())):
+            with self.subTest(edge=edge):
+                column = layout_b2._Column((view,), edge, (0, 1))
+                self.assertEqual(expected, layout_b2._column_memberships(view, (column,), tolerance))
+        columns = tuple(layout_b2._Column((view,), edge, (0, 1)) for edge in (-1.0, 1.0))
+        model = layout_b2._ColumnModel(columns, (), tolerance)
+        self.assertEqual((0, 1), layout_b2._column_memberships(view, columns, tolerance))
+        for field in layout_b2._amount_evidence((view,), model):
+            self.assertEqual(FieldStatus.UNRESOLVED, field.status)
+            self.assertEqual(("amount",), field.source_token_ids)
+
+    def test_public_row_ids_and_status_aggregation_after_permutation(self) -> None:
+        tokens = self.simple_tokens()
+        output = self.output(self.evidence(tokens[1::2] + tokens[::2]))
+        self.assertEqual(self.output().items, output.items)
+        self.assertEqual([f"{self.RECEIPT_ID}:b2:row:{n:06d}" for n in (0, 1)], [r.row_id for r in output.items])
+        self.assertEqual(ReceiptExtractionStatus.EXTRACTED, output.extraction_status)
+        partial = self.output(self.evidence(tuple(t for t in tokens if t.token_id != "total-value")))
+        self.assertEqual(FieldStatus.UNRESOLVED, partial.receipt_total.status)
+        self.assertEqual(ReceiptExtractionStatus.PARTIAL, partial.extraction_status)
+        failed = self.output(self.evidence(()))
+        self.assertEqual(ReceiptExtractionStatus.FAILED, failed.extraction_status)
+        self.assertEqual(FieldStatus.MISSING, failed.receipt_total.status)
 
 
 if __name__ == "__main__":

@@ -34,9 +34,10 @@ internal class T09DebugConfigurationActivity : Activity() {
         window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         val ui = PantryUiComponents(this)
         val padding = ui.dimen(R.dimen.pantry_page_gutter)
+        val usb = T09ProcessingConfig.usesUsbCompanion
         bearerInput = EditText(this).apply {
             setSingleLine()
-            setHint(R.string.t09_debug_bearer_hint)
+            setHint(if (usb) R.string.usb_companion_code_hint else R.string.t09_debug_bearer_hint)
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD or
                 InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
             imeOptions = EditorInfo.IME_ACTION_DONE or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING or
@@ -52,15 +53,17 @@ internal class T09DebugConfigurationActivity : Activity() {
             setPadding(padding, padding, padding, padding)
             addView(ui.banner(
                 "http://${T09ProcessingConfig.HOST}:${T09ProcessingConfig.PORT}",
-                getString(R.string.t09_debug_configuration_instructions),
+                getString(if (usb) R.string.usb_companion_instructions else R.string.t09_debug_configuration_instructions),
                 PantryBannerTone.INFO,
             ))
             addView(bearerInput)
-            addView(ui.actionButton(getString(R.string.t09_debug_configure), PantryActionStyle.PRIMARY) {
+            addView(ui.actionButton(getString(if (usb) R.string.usb_companion_use_code else R.string.t09_debug_configure),
+                PantryActionStyle.PRIMARY) {
                 applyConfiguration()
             })
             if (T09ProcessingConfig.isConfigured()) {
-                addView(ui.actionButton("Clear session credential", PantryActionStyle.SECONDARY) {
+                addView(ui.actionButton(getString(if (usb) R.string.usb_companion_clear_code else R.string.t09_debug_clear),
+                    PantryActionStyle.SECONDARY) {
                     T09ProcessingConfig.clear()
                     finish()
                 })

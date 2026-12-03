@@ -3,7 +3,6 @@ package com.pantryproof.prototype.data
 import com.pantryproof.prototype.contract.review.ReceiptReviewV1Decoder
 import com.pantryproof.prototype.contract.v1.PresentationConsumerMode
 import java.io.BufferedInputStream
-import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Proxy
 import java.net.Socket
@@ -138,8 +137,7 @@ internal class T09HttpTransport(
                         attempt.socket = socket
                     }
                     requireCurrent(attempt)
-                    val address = InetAddress.getByAddress(byteArrayOf(10, 0, 2, 2))
-                    socket.connect(InetSocketAddress(address, session.port), remaining(attempt.deadline, CONNECT_MS))
+                    socket.connect(InetSocketAddress(session.address(), session.port), remaining(attempt.deadline, CONNECT_MS))
                     requireCurrent(attempt)
                     socket.getOutputStream().apply {
                         write(headers)

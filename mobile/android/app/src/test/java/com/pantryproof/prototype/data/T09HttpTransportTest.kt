@@ -33,12 +33,14 @@ class T09HttpTransportTest {
             assertTrue(T09ProcessingConfig.isCapable("com.pantryproof.prototype.t09live"))
             assertFalse(T09ProcessingConfig.isCapable("com.pantryproof.prototype"))
             assertFalse(T09ProcessingConfig.isCapable("com.pantryproof.prototype.s04fake"))
-            assertThrows(IllegalArgumentException::class.java) { T09ProcessingConfig.configure("https", "10.0.2.2", 8765, "fake") }
-            assertThrows(IllegalArgumentException::class.java) { T09ProcessingConfig.configure("http", "127.0.0.1", 8765, "fake") }
-            assertThrows(IllegalArgumentException::class.java) { T09ProcessingConfig.configure("http", "10.0.2.2", 8766, "fake") }
-            assertThrows(IllegalArgumentException::class.java) { T09ProcessingConfig.configure("http", "10.0.2.2", 8765, "fake\r\nInjected") }
-            assertThrows(IllegalArgumentException::class.java) { T09ProcessingConfig.configure("http", "10.0.2.2", 8765, "") }
-            T09ProcessingConfig.configure("http", "10.0.2.2", 8765, testToken)
+            val host = T09ProcessingConfig.HOST
+            val otherHost = if (host == "127.0.0.1") "10.0.2.2" else "127.0.0.1"
+            assertThrows(IllegalArgumentException::class.java) { T09ProcessingConfig.configure("https", host, 8765, testToken) }
+            assertThrows(IllegalArgumentException::class.java) { T09ProcessingConfig.configure("http", otherHost, 8765, testToken) }
+            assertThrows(IllegalArgumentException::class.java) { T09ProcessingConfig.configure("http", host, 8766, testToken) }
+            assertThrows(IllegalArgumentException::class.java) { T09ProcessingConfig.configure("http", host, 8765, "fake\r\nInjected") }
+            assertThrows(IllegalArgumentException::class.java) { T09ProcessingConfig.configure("http", host, 8765, "") }
+            T09ProcessingConfig.configure("http", host, 8765, testToken)
             val configured = checkNotNull(T09ProcessingConfig.take())
             assertEquals(testToken, configured.credential())
             assertNull(T09ProcessingConfig.take())
@@ -56,13 +58,13 @@ class T09HttpTransportTest {
         T09HttpTransport(session, { 0 }, ::png, openSocket = { socket }).use { transport ->
             val payload = (submit(transport) as ReceiptProcessingDelivery.ReviewEnvelope).body.takeBytes()
             assertArrayEquals(body, payload)
-            assertEquals("10.0.2.2", (socket.destination as InetSocketAddress).address.hostAddress)
+            assertEquals(T09ProcessingConfig.HOST, (socket.destination as InetSocketAddress).address.hostAddress)
             assertEquals(8765, (socket.destination as InetSocketAddress).port)
             assertEquals(5000, socket.connectTimeout)
             assertEquals(125_000, socket.firstReadTimeout)
             val image = png()
             val exact = (
-                "POST /v1/receipts/process HTTP/1.1\r\nHost: 10.0.2.2:8765\r\n" +
+                "POST /v1/receipts/process HTTP/1.1\r\nHost: ${T09ProcessingConfig.HOST}:8765\r\n" +
                     "Content-Type: image/png\r\nContent-Length: ${image.size}\r\nConnection: close\r\n" +
                     "X-Request-Id: ${SyntheticReceiptPresentationPayload.REQUEST_ID}\r\n" +
                     "X-Image-Id: ${SyntheticReceiptPresentationPayload.IMAGE_ID}\r\n" +
@@ -348,7 +350,7 @@ class T09HttpTransportTest {
         ("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nCache-Control: no-store\r\n" +
             "Connection: close\r\nContent-Length: $size\r\n\r\n").encodeToByteArray()
 
-    private fun session() = T09ProcessingConfig.Session("http", "10.0.2.2", 8765, testToken)
+    private fun session() = T09ProcessingConfig.Session("http", T09ProcessingConfig.HOST, 8765, testToken)
 
     private class FakeSocket(
         private val input: InputStream,

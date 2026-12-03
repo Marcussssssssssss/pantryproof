@@ -1,4 +1,56 @@
-# PantryProof Android UI prototype
+# PantryProof Android
+
+## Genuine receipt processing with the Windows USB companion
+
+Use the supplied `PantryProof-USB.apk`, or build the USB companion APK on the Windows host. From the repository root:
+
+```powershell
+Set-Location .\mobile\android
+.\gradlew.bat --offline :app:assembleT09Live -Pt09UsbLoopback=true
+Set-Location ..\..
+```
+
+The installable APK is `mobile/android/app/build/outputs/apk/t09Live/app-t09Live.apk`.
+This build uses the local Android debug signing key and application ID
+`com.pantryproof.prototype.t09live`. Android keeps data separate for different
+application IDs. If an installed APK with this ID was signed with another key,
+leave it installed until its data has been handled.
+
+Connect the phone by USB, enable USB debugging, and accept the Android USB
+debugging prompt for this computer. List devices and replace the serial below
+with the phone's serial before installing:
+
+```powershell
+$adb = Join-Path $env:LOCALAPPDATA 'Android\Sdk\platform-tools\adb.exe'
+& $adb devices -l
+$phoneSerial = '<phone serial>'
+& $adb -s $phoneSerial install -r '.\reports\physical-phone-demo-20261203\PantryProof-USB.apk'
+```
+
+If you built the APK yourself, use the build output path above in the install
+command. In PowerShell 7, start the companion from the repository root. The
+launcher sets up USB forwarding, loads the pinned local OCR and fitted Proposed
+V2 profile, and prints `PANTRYPROOF_COMPANION_READY` after it binds.
+
+```powershell
+& .\scripts\Start-PantryProofCompanion.ps1
+```
+
+Keep that window and the USB connection open. In PantryProof, choose **Add
+receipt**, then capture or import the image. Check the crop, choose whether to
+keep the original, and tap **Process receipt**. On first use, enter the code
+shown in the Windows window, tap **Use connection code**, then tap **Process
+receipt** again. The code can be reused for subsequent receipts while the app and
+companion remain running. Keep it private and enter the current code after a
+restart. Review or edit the extracted fields, include only pantry items in
+inventory, choose **Inventory and receipt**, then confirm. Check Inventory and
+Receipt History for the saved transaction.
+
+Stop the companion with Ctrl+C while the phone is still connected. The launcher
+removes its USB forwarding rule. The companion listens only on Windows loopback
+and authenticates each request. This build uses USB for the phone connection.
+
+## Historical prototype scope
 
 **ANDROID_UI_PROTOTYPE — SYNTHETIC_DEMO_DATA — BACKEND_NOT_INTEGRATED**
 

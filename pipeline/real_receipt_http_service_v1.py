@@ -18,11 +18,12 @@ from socketserver import BaseRequestHandler, TCPServer, ThreadingMixIn
 from struct import unpack_from
 from threading import BoundedSemaphore, Event, Lock, Thread
 from time import monotonic
-from typing import Protocol
+from typing import Callable, Protocol
 import zlib
 
 from PIL import Image
 
+from pipeline.contracts import FailureStage
 from pipeline.presentation_v1 import conformance
 from pipeline.presentation_v1.review_conformance import (
     MAX_PRESENTATION_BYTES, MAX_REVIEW_BYTES, PRESENTATION_SCHEMA, REVIEW_SCHEMA,
@@ -122,12 +123,53 @@ class ProcessingRefusal(Enum):
     CANCELLED = None
 
 
+class ProcessingCause(str, Enum):
+    PROCESSOR_FAILURE = "PROCESSOR_FAILURE"
+    PROCESSOR_UNAVAILABLE = "PROCESSOR_UNAVAILABLE"
+    OCR_ENGINE_FAILURE = "OCR_ENGINE_FAILURE"
+    OCR_SOURCE_BINDING_MISMATCH = "OCR_SOURCE_BINDING_MISMATCH"
+    INVALID_RECOGNITION = "INVALID_RECOGNITION"
+    INVALID_NATIVE_COMPLETION = "INVALID_NATIVE_COMPLETION"
+    INVALID_ADMITTED_IMAGE = "INVALID_ADMITTED_IMAGE"
+    INVALID_ADMITTED_REQUEST = "INVALID_ADMITTED_REQUEST"
+    NATIVE_TEARDOWN_UNCONFIRMED = "NATIVE_TEARDOWN_UNCONFIRMED"
+    NATIVE_EXECUTOR_BUSY = "NATIVE_EXECUTOR_BUSY"
+    SOURCE_GATE_EXECUTION_FAILURE = "SOURCE_GATE_EXECUTION_FAILURE"
+    EXTRACTION_ENGINE_FAILURE = "EXTRACTION_ENGINE_FAILURE"
+    PRESENTATION_PROJECTION_FAILURE = "PRESENTATION_PROJECTION_FAILURE"
+    PROPOSED_METHOD_FAILURE = "PROPOSED_METHOD_FAILURE"
+    PROPOSED_CONFIGURATION_INVALID = "PROPOSED_CONFIGURATION_INVALID"
+    ADAPTED_SOURCE_BINDING_MISMATCH = "ADAPTED_SOURCE_BINDING_MISMATCH"
+    GATE_SOURCE_BINDING_MISMATCH = "GATE_SOURCE_BINDING_MISMATCH"
+    B2_SOURCE_BINDING_MISMATCH = "B2_SOURCE_BINDING_MISMATCH"
+    EVIDENCE_ATTACHMENT_FAILED = "EVIDENCE_ATTACHMENT_FAILED"
+    POST_INSUFFICIENT_FAILURE = "POST_INSUFFICIENT_FAILURE"
+    TERMINAL_FAILURE_UNREPRESENTABLE = "TERMINAL_FAILURE_UNREPRESENTABLE"
+    INVALID_PROCESSING_CONTEXT = "INVALID_PROCESSING_CONTEXT"
+    CANCELLED = "CANCELLED"
+    DEADLINE_EXCEEDED = "DEADLINE_EXCEEDED"
+    MALFORMED_AFTER_ADMISSION = "MALFORMED_AFTER_ADMISSION"
+    RESPONSE_SOURCE_BINDING_MISMATCH = "RESPONSE_SOURCE_BINDING_MISMATCH"
+
+
+@dataclass(frozen=True, slots=True)
+class AdmittedReceiptOutcome:
+    request_id: str
+    image_id: str
+    status: str
+    cause: ProcessingCause | None
+
+    @property
+    def failure_stage(self) -> FailureStage | None:
+        return FailureStage.PRE_RESOLUTION if self.cause is not None else None
+
+
 class ReceiptProcessor(Protocol):
     """Process this image once, honor cancellation, and release its data on return."""
 
     def __call__(
         self, request: ReceiptRequest, context: ProcessingContext, /
-    ) -> bytes | ProcessingRefusal: ...
+    ) -> bytes | ProcessingRefusal | ProcessingCause: ...
 
 
 class _Refusal(Exception):
@@ -144,10 +186,12 @@ class _Disconnected(Exception):
 class _Response:
     status: HTTPStatus
     body: bytes = b""
+    outcome: str = "PROCESSING_FAILED"
+    cause: ProcessingCause | None = ProcessingCause.PROCESSOR_FAILURE
 
 
 def _parse_headers(
-    head: bytes, port: int, token: bytes
+    head: bytes, port: int, token: bytes, allowed_host: bytes | None = None,
 ) -> tuple[str, str, int, str]:
     lines = head.split(b"\r\n")
     if lines[0] != _REQUEST_LINE or len(lines) - 1 > _HEADER_FIELDS:
@@ -165,7 +209,7 @@ def _parse_headers(
         fields[name] = value.strip(b" \t")
 
     port_suffix = b":" + str(port).encode("ascii")
-    hosts = (b"127.0.0.1", b"10.0.2.2", b"localhost")
+    hosts = (allowed_host,) if allowed_host is not None else (b"127.0.0.1", b"10.0.2.2", b"localhost")
     host = fields.get(b"host", b"").lower()
     length = fields.get(b"content-length", b"")
     if (
@@ -230,7 +274,7 @@ def _receive(connection: socket, amount: int, deadline: float) -> bytes:
 
 def _read_request(connection: socket, port: int, token: bytes, deadline: float, *,
                   review_enabled: bool = False, session: ReceiptSession | None = None,
-                  overall_deadline: float | None = None) -> ReceiptRequest:
+                  overall_deadline: float | None = None, allowed_host: bytes | None = None) -> ReceiptRequest:
     buffer = bytearray()
     while (end := buffer.find(b"\r\n\r\n")) < 0:
         remaining = _HEADER_BYTES - len(buffer)
@@ -238,7 +282,7 @@ def _read_request(connection: socket, port: int, token: bytes, deadline: float, 
             raise _Refusal(HTTPStatus.BAD_REQUEST)
         buffer.extend(_receive(connection, min(4096, remaining), deadline))
 
-    request_id, image_id, length, selection = _parse_headers(bytes(buffer[:end]), port, token)
+    request_id, image_id, length, selection = _parse_headers(bytes(buffer[:end]), port, token, allowed_host)
     if (selection == REVIEW_SCHEMA and not review_enabled) or (
         session is not None and not session.permits(overall_deadline)
     ):
@@ -369,18 +413,27 @@ def _processor_response(
     result = processor(request, context)
     if context.cancelled or result is ProcessingRefusal.CANCELLED:
         return None
+    if isinstance(result, ProcessingCause):
+        return _Response(HTTPStatus.INTERNAL_SERVER_ERROR, cause=result)
     if isinstance(result, ProcessingRefusal):
-        return _Response(result.value)
+        cause = {ProcessingRefusal.UNAVAILABLE: ProcessingCause.PROCESSOR_UNAVAILABLE,
+                 ProcessingRefusal.DEADLINE_EXCEEDED: ProcessingCause.DEADLINE_EXCEEDED}.get(
+                     result, ProcessingCause.PROCESSOR_FAILURE)
+        return _Response(result.value, cause=cause)
     limit = MAX_REVIEW_BYTES if review else MAX_RESPONSE_BYTES
     if type(result) is not bytes or not 0 < len(result) <= limit:
         return _Response(HTTPStatus.INTERNAL_SERVER_ERROR)
 
+    review_failure = None
     if review:
         width, height = unpack_from(">II", encoded, 16)
-        parsed = decode_and_validate_receipt_review_v1(
+        reviewed = decode_and_validate_receipt_review_v1(
             result, expected_request_id=request_id, expected_image_id=image_id, consumer_mode="LIVE",
             expected_image_width=width, expected_image_height=height,
-        ).presentation
+        )
+        parsed = reviewed.presentation
+        if reviewed.review is not None:
+            review_failure = reviewed.review["failure"]
     else:
         parsed = conformance.decode_and_validate_presentation_v1(
             result, expected_request_id=request_id, expected_image_id=image_id, consumer_mode="LIVE"
@@ -389,8 +442,13 @@ def _processor_response(
     if parsed.source.type != "LOCAL_IMAGE" or (
         digest is not None and digest != sha256(encoded).hexdigest()
     ):
-        return _Response(HTTPStatus.INTERNAL_SERVER_ERROR)
-    return _Response(HTTPStatus.OK, result)
+        return _Response(HTTPStatus.INTERNAL_SERVER_ERROR, cause=ProcessingCause.RESPONSE_SOURCE_BINDING_MISMATCH)
+    cause = None
+    if parsed.outcome.failure is not None:
+        code = review_failure["code"] if review_failure else parsed.outcome.failure.code
+        cause = (ProcessingCause.PROCESSOR_UNAVAILABLE if code == "PROCESSOR_NOT_AVAILABLE" else
+                 ProcessingCause.__members__.get(code, ProcessingCause.PROCESSOR_FAILURE))
+    return _Response(HTTPStatus.OK, result, parsed.outcome.status, cause)
 
 
 def _write_response(connection: socket, response: _Response, deadline: float) -> None:
@@ -427,11 +485,16 @@ class ReceiptHttpService:
         deadlines: Deadlines = Deadlines(),
         review_enabled: bool = False,
         session: ReceiptSession | None = None,
+        request_admission: Callable[[ReceiptRequest], HTTPStatus | None] | None = None,
+        allowed_host: str | None = None,
+        terminal_observer: Callable[[AdmittedReceiptOutcome], None] | None = None,
     ) -> None:
         if type(token) is not bytes or not 0 < len(token) <= 256 or not _BEARER_TOKEN.fullmatch(token):
             raise ValueError("Configure a valid bearer token.")
         if processor is not None and not callable(processor):
             raise TypeError("The injected receipt processor must be callable.")
+        if allowed_host not in (None, "127.0.0.1", "10.0.2.2"):
+            raise ValueError("Configure a supported loopback origin.")
         self._token = token
         self._processor = processor
         self._deadlines = deadlines
@@ -439,6 +502,9 @@ class ReceiptHttpService:
         self._stopping = Event()
         self._review_enabled = review_enabled
         self._session = session
+        self._request_admission = request_admission
+        self._terminal_observer = terminal_observer
+        self._allowed_host = None if allowed_host is None else allowed_host.encode("ascii")
 
     def stop(self) -> None:
         """Stop admitting work and cancel pending HTTP results."""
@@ -490,6 +556,40 @@ class ReceiptHttpService:
                     not self._session.permits(overall_deadline, deadline)):
                 self._active.release()
                 return _Response(HTTPStatus.SERVICE_UNAVAILABLE)
+            if self._request_admission is not None:
+                refusal = self._request_admission(request)
+                if refusal is not None:
+                    self._active.release()
+                    return _Response(refusal)
+        except Exception:
+            self._active.release()
+            return _Response(HTTPStatus.INTERNAL_SERVER_ERROR)
+
+        # The admission callback has accepted the reserved slot. Only this connection
+        # handler publishes its terminal record, including when its worker returns late.
+        request_id, image_id = request.request_id, request.image_id
+        response = _Response(HTTPStatus.INTERNAL_SERVER_ERROR)
+        try:
+            response = self._process_admitted(connection, request, processor, deadline)
+            return response
+        except (_Disconnected, OSError):
+            response = _Response(HTTPStatus.SERVICE_UNAVAILABLE, cause=ProcessingCause.CANCELLED)
+            raise
+        except _Refusal as refusal:
+            response = _Response(refusal.status, cause=ProcessingCause.MALFORMED_AFTER_ADMISSION)
+            raise
+        finally:
+            if self._terminal_observer is not None:
+                terminal = AdmittedReceiptOutcome(request_id, image_id, response.outcome, response.cause)
+                try:
+                    self._terminal_observer(terminal)
+                except Exception:
+                    # An accounting sink cannot change the frozen result or trigger redispatch.
+                    pass
+
+    def _process_admitted(self, connection: socket, request: ReceiptRequest,
+                          processor: ReceiptProcessor, deadline: float) -> _Response:
+        try:
             context = ProcessingContext(deadline, self._session, self._stopping if self._session else None)
             results: Queue[_Response | None] = Queue(maxsize=1)
             Thread(
@@ -502,10 +602,10 @@ class ReceiptHttpService:
         try:
             while not self._stopping.is_set():
                 if self._session is not None and not self._session.is_active():
-                    return _Response(HTTPStatus.SERVICE_UNAVAILABLE)
+                    return _Response(HTTPStatus.SERVICE_UNAVAILABLE, cause=ProcessingCause.CANCELLED)
                 remaining = deadline - monotonic()
                 if remaining <= 0:
-                    return _Response(HTTPStatus.GATEWAY_TIMEOUT)
+                    return _Response(HTTPStatus.GATEWAY_TIMEOUT, cause=ProcessingCause.DEADLINE_EXCEEDED)
                 try:
                     response = results.get_nowait()
                 except Empty:
@@ -527,7 +627,7 @@ class ReceiptHttpService:
                 return
             request = _read_request(connection, port, self._token, ingress_deadline,
                                     review_enabled=self._review_enabled, session=self._session,
-                                    overall_deadline=overall_deadline)
+                                    overall_deadline=overall_deadline, allowed_host=self._allowed_host)
             _check_peer(connection)
             if self._session is not None and not self._session.is_active():
                 raise _Refusal(HTTPStatus.SERVICE_UNAVAILABLE)
@@ -569,10 +669,14 @@ class _ConnectionHandler(BaseRequestHandler):
 
 
 class _DevelopmentServer(ThreadingMixIn, TCPServer):
-    def __init__(self, port: int, service: ReceiptHttpService) -> None:
+    def __init__(self, port: int, service: ReceiptHttpService, *, active=None) -> None:
         self.service = service
+        self._active_session = active
         self._connections = BoundedSemaphore(_HTTP_WORKERS)
         super().__init__(("127.0.0.1", port), _ConnectionHandler)
+
+    def verify_request(self, request, client_address) -> bool:
+        return self._active_session is None or self._active_session()
 
     def process_request(self, request: socket, client_address: tuple[str, int]) -> None:
         if not self._connections.acquire(blocking=False):
@@ -603,6 +707,25 @@ def serve_development(service: ReceiptHttpService, *, port: int = DEFAULT_PORT) 
             server.serve_forever()
         finally:
             service.stop()
+
+
+def serve_bounded(service: ReceiptHttpService, *, active, revoke, on_bound) -> str:
+    """Serve only the fixed loopback origin while the checked session is active."""
+    if not active():
+        raise ValueError("Inactive session")
+    with _DevelopmentServer(DEFAULT_PORT, service, active=active) as server:
+        server.timeout = 0.2
+        try:
+            if active():
+                on_bound(server.server_address)
+            while active():
+                server.handle_request()
+        except KeyboardInterrupt:
+            return "OPERATOR_STOP"
+        finally:
+            service.stop()
+            revoke()
+    return "SESSION_INACTIVE"
 
 
 def main(argv: list[str] | None = None) -> int:
