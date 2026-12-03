@@ -7,3 +7,4 @@
 /config/application_proposed_full_pt1_v1.json text eol=lf
 /resources/receipt_pricecatcher_kl_v1.json text eol=lf
 /mobile/android/app/src/main/res/values/strings.xml text eol=lf
+/mobile/android/app/src/test/resources/fixtures/proposed/scoring_contract_v2.json text eol=lf
