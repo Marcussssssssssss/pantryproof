@@ -17,6 +17,8 @@ abstract class StageReceiptAssets : Sync() {
 }
 
 val buildOnDevice = providers.gradleProperty("pantryProofOnDevice").orNull != "false"
+val standaloneBuildTypes = listOf("debug", "release", "onDevice")
+val standaloneApplication = ".ondevice.OnDevicePantryProofApplication"
 val repositoryRoot = rootProject.file("../..")
 val onDeviceModelAssets = providers.gradleProperty("pantryProofModelAssets")
     .map { repositoryRoot.resolve(it) }
@@ -109,7 +111,7 @@ android {
                 "proguard-rules.pro",
             )
             manifestPlaceholders["receiptApplication"] =
-                if (buildOnDevice) ".ondevice.OnDevicePantryProofApplication" else "android.app.Application"
+                if (buildOnDevice) standaloneApplication else "android.app.Application"
             if (buildOnDevice) {
                 ndk.abiFilters += "arm64-v8a"
             }
@@ -143,6 +145,13 @@ android {
                 ndk.abiFilters += "arm64-v8a"
             }
         }
+
+        // The companion and fixture variants inherit the original debug settings above.
+        getByName("debug") {
+            manifestPlaceholders["receiptApplication"] =
+                if (buildOnDevice) standaloneApplication else "android.app.Application"
+            if (buildOnDevice) ndk.abiFilters += "arm64-v8a"
+        }
     }
 
     if (gradle.startParameter.projectProperties["s04FakeInstrumentation"] == "true") {
@@ -171,7 +180,9 @@ android {
     )
     if (buildOnDevice) {
         androidResources.noCompress += "onnx"
-        sourceSets.getByName("release").java.srcDir("src/onDevice/java")
+        for (name in listOf("debug", "release")) {
+            sourceSets.getByName(name).java.srcDir("src/onDevice/java")
+        }
     }
 }
 
@@ -191,17 +202,18 @@ dependencies {
     androidTestImplementation("androidx.test.espresso:espresso-intents:3.7.0")
     androidTestUtil("androidx.test:orchestrator:1.6.1")
     if (buildOnDevice) {
-        for (name in listOf("releaseImplementation", "onDeviceImplementation")) {
-            add(name, project(":ondevice"))
-            add(name, "com.microsoft.onnxruntime:onnxruntime-android:1.21.1")
-            add(name, "org.opencv:opencv:4.12.0")
+        for (buildType in standaloneBuildTypes) {
+            val configuration = "${buildType}Implementation"
+            add(configuration, project(":ondevice"))
+            add(configuration, "com.microsoft.onnxruntime:onnxruntime-android:1.21.1")
+            add(configuration, "org.opencv:opencv:4.12.0")
         }
     }
 }
 
 if (buildOnDevice) {
     androidComponents.onVariants { variant ->
-        if (variant.name == "release" || variant.name == "onDevice") {
+        if (variant.buildType in standaloneBuildTypes) {
             variant.sources.assets?.addGeneratedSourceDirectory(stageOnDeviceOcr, StageReceiptAssets::outputDirectory)
             variant.sources.assets?.addGeneratedSourceDirectory(onDeviceProfileAssets, StageReceiptAssets::outputDirectory)
         }

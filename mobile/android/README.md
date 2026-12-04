@@ -1,8 +1,10 @@
 # PantryProof Android
 
-For genuine OCR and receipt review entirely on an Android phone, use the [standalone build instructions](ON_DEVICE.md). The steps below cover the Windows companion fallback.
+Open `mobile/android` from the main PantryProof checkout in Android Studio. This project contains the Android UI. The embedded Python backend is packaged from the root `pipeline/` directory. See the [standalone build instructions](ON_DEVICE.md) to prepare the local OCR and pipeline assets.
 
-The presentation APK uses the Windows companion for receipt OCR and the Price-Verified Self-Correction Pipeline. The standard release supports manual receipt entry and inventory management offline. Both save confirmed Inventory and Receipt History data in private local storage. Android 8.0 (API 26) or newer is required.
+After Gradle sync, run the `:app` module with **debug** on an ARM64 phone. Debug and release run OCR and the Price-Verified Self-Correction Pipeline on the device. Use **onDevice** for a separate offline test app with independent Inventory and Receipt History.
+
+The optional **t09Live** presentation variant uses the Windows companion. The following sections cover that setup. Confirmed Inventory and Receipt History are saved in the app’s private local storage. Android 8.0 (API 26) or newer is required.
 
 ## Prepare the Windows host
 

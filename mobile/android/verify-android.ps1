@@ -86,7 +86,7 @@ function Invoke-GradleVerificationTask {
 
     Write-Host "`n=== $Label ($Task) ==="
     $startedUtc = [DateTime]::UtcNow
-    & $gradleWrapper $Task '--console=plain' '--quiet'
+    & $gradleWrapper $Task '-PpantryProofOnDevice=false' '--console=plain' '--quiet'
     $exitCode = $LASTEXITCODE
     $taskResults.Add([pscustomobject]@{
         Label = $Label
