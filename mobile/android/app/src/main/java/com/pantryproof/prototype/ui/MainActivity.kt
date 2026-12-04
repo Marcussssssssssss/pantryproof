@@ -59,11 +59,14 @@ import com.pantryproof.prototype.image.SelectedImageSnapshotEncoder
 import com.pantryproof.prototype.ui.SelectedImageProcessingController
 import com.pantryproof.prototype.data.MockReceiptPresentationSource
 import com.pantryproof.prototype.data.InventoryItem
+import com.pantryproof.prototype.data.InventoryBatchProvenance
 import com.pantryproof.prototype.data.InventoryCategory
 import com.pantryproof.prototype.data.InventoryMetadata
+import com.pantryproof.prototype.data.InventoryProduct
 import com.pantryproof.prototype.data.InventoryWarning
 import com.pantryproof.prototype.data.warnings
 import com.pantryproof.prototype.data.InventoryUnit
+import com.pantryproof.prototype.data.inventoryBatchProvenance
 import com.pantryproof.prototype.data.PurchaseSource
 import com.pantryproof.prototype.data.ReceiptConfirmationMode
 import com.pantryproof.prototype.data.PurchaseRecord
@@ -3748,7 +3751,10 @@ class MainActivity : ComponentActivity() {
         val host = findViewById<FrameLayout>(R.id.inventory_success_host) ?: return
         pendingInventorySuccess = null
         dismissInventorySuccess()
-        val addedHidden = success.addedIds.any { inventoryResults?.findViewWithTag<View>(it)?.isShown != true }
+        val visibleBatchIds = inventoryBrowse.projectProducts(InventoryProduct.group(state.inventory))
+            .filter { inventoryResults?.findViewWithTag<View>(it.id)?.isShown == true }
+            .flatMap { product -> product.batches.map(InventoryItem::id) }.toSet()
+        val addedHidden = success.addedIds.any { it !in visibleBatchIds }
         val message = listOfNotNull(success.message.takeIf(String::isNotBlank),
             getString(R.string.v51_stock_hidden).takeIf { addedHidden }).joinToString("\n")
         host.addView(ui.inventorySuccess(getString(success.title), message, ::dismissInventorySuccess))
@@ -3816,7 +3822,8 @@ class MainActivity : ComponentActivity() {
             return null
         }
         val focusedReaderTag = readerTag(results)
-        val visible = inventoryBrowse.project(state.inventory)
+        val products = InventoryProduct.group(state.inventory)
+        val visible = inventoryBrowse.projectProducts(products)
         val today = state.currentLocalDate()
         inventoryWarningDate = today
         scheduleInventoryDateRefresh()
@@ -3845,7 +3852,7 @@ class MainActivity : ComponentActivity() {
         }
         inventoryCountAnnouncement?.let(inventoryBrowseHandler::removeCallbacks)
         val count = inventorySummary ?: return
-        val total = state.inventory.size
+        val total = products.size
         val message = if (visible.size == total) {
             resources.getQuantityString(R.plurals.inventory_summary, total, total)
         } else {
@@ -4096,8 +4103,8 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun renderInventoryRows(container: LinearLayout, visible: List<InventoryItem>, today: LocalDate) {
-        fun rows(items: List<InventoryItem>) = LinearLayout(this).apply {
+    private fun renderInventoryRows(container: LinearLayout, visible: List<InventoryProduct>, today: LocalDate) {
+        fun rows(items: List<InventoryProduct>) = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             addView(divider())
             items.forEachIndexed { index, item ->
@@ -4106,7 +4113,7 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        val groups = sageCategoryGroups(state.inventory, visible)
+        val groups = sageCategoryGroups(state.inventory, visible, InventoryProduct::category)
         val matching = inventoryBrowse.query.isNotBlank() || inventoryBrowse.source != InventoryBrowseProjection.Source.ALL
         val overrides = if (matching) matchingInventoryGroupOverrides else inventoryGroupOverrides
         val initiallyOpen = matching || inventoryBrowse.sort != InventoryBrowseProjection.Sort.ORIGINAL
@@ -4163,18 +4170,18 @@ class MainActivity : ComponentActivity() {
         InventoryBrowseProjection.Source.ALL -> null
     }
 
-    private fun inventoryItemRow(item: InventoryItem, today: LocalDate): View = LinearLayout(this).apply {
+    private fun inventoryItemRow(item: InventoryProduct, today: LocalDate): View = LinearLayout(this).apply {
         tag = item.id
         gravity = Gravity.CENTER_VERTICAL
         minimumHeight = dp(48)
         setPadding(dp(4), dp(5), dp(4), dp(5))
-        val source = InventoryBrowseProjection.sourceOf(item)
-        val sessionSource = when (source) {
+        val sources = item.batches.map { InventoryBrowseProjection.sourceOf(it) }.distinct()
+        val sessionSource = when (val source = sources.singleOrNull()) {
             InventoryBrowseProjection.Source.BASELINE, InventoryBrowseProjection.Source.RECEIPT_PREVIEW ->
                 inventorySourceLabel(source)
             else -> null
         }
-        val expiry = item.household.expiryDate?.let {
+        val expiry = item.earliestExpiry?.let {
             val label = when (it) {
                 today -> getString(R.string.inventory_expiry_today)
                 today.plusDays(1) -> getString(R.string.inventory_expiry_tomorrow)
@@ -4191,9 +4198,12 @@ class MainActivity : ComponentActivity() {
             gravity = Gravity.TOP
         })
         contentDescription = (listOfNotNull(item.name, getString(R.string.inventory_quantity_label, item.quantityLabel),
-            expiry, inventorySourceLabel(source)) + warnings.map { it.second }).joinToString(". ")
+            expiry) + sources.mapNotNull(::inventorySourceLabel) + warnings.map { it.second }).joinToString(". ")
         ui.markButton(this, inventoryRow = true)
-        setOnClickListener { showInventoryItemDetails(item.id) }
+        setOnClickListener {
+            if (item.batches.size == 1) showInventoryItemDetails(item.id)
+            else showInventoryProductDetails(item)
+        }
     }
 
     private fun canEditInventory(id: String): Boolean =
@@ -4203,7 +4213,9 @@ class MainActivity : ComponentActivity() {
         val results = inventoryResults ?: return
         results.post {
             if (currentScreen != Screen.INVENTORY || inventorySheet != null || inventoryResults !== results) return@post
-            val row = results.findViewWithTag<View>(id)
+            val product = inventoryBrowse.projectProducts(InventoryProduct.group(state.inventory))
+                .firstOrNull { candidate -> candidate.batches.any { it.id == id } }
+            val row = product?.let { results.findViewWithTag<View>(it.id) }
             if (restoreKeyboard && !results.isInTouchMode) {
                 val target = row?.takeIf { it.isShown } ?: inventorySummary
                 target?.isFocusable = true
@@ -4310,6 +4322,209 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun showInventoryProductDetails(selected: InventoryProduct) {
+        val row = inventoryResults?.findViewWithTag<View>(selected.id)
+        val restoreReader = row?.isAccessibilityFocused == true
+        val restoreKeyboard = row?.isFocused == true && !row.isInTouchMode
+        val provenance = inventoryBatchProvenance(state.receiptHistory().orEmpty())
+        var product = selected
+        val body = LinearLayout(this).apply {
+            id = R.id.v542_product_details
+            orientation = LinearLayout.VERTICAL
+        }
+        val summary = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val batchList = LinearLayout(this).apply {
+            id = R.id.v542_stock_batches
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+        }
+        val quantity = TextView(this, null, 0, R.style.TextAppearance_PantryProof_Display).apply {
+            id = R.id.v542_product_quantity
+            gravity = Gravity.CENTER
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        }
+        lateinit var refresh: () -> Unit
+        val decrease = ui.quantityButton("−", getString(R.string.inventory_decrease, selected.name), true) {
+            if (state.adjustInventoryProduct(product, -1)) refresh() else showInventoryAdjustmentFailure()
+        }.apply { tag = "inventory-decrease:${selected.id}" }
+        val increase = ui.quantityButton("+", getString(R.string.inventory_increase, selected.name), true) {
+            if (state.adjustInventoryProduct(product, 1)) refresh() else showInventoryAdjustmentFailure()
+        }.apply { tag = "inventory-increase:${selected.id}" }
+        val quantitySection = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(bodyText(getString(R.string.sage_quantity)).apply { gravity = Gravity.CENTER })
+            addView(ui.quantityStepper(decrease, quantity, increase))
+        }
+        val pinQuantity = resources.configuration.screenHeightDp >= 500 && !ui.stacked()
+        if (!pinQuantity) body.addView(quantitySection)
+        body.addView(bodyText(getString(R.string.sage_durable_stock)))
+        body.addView(space(8))
+        val chevron = ui.icon(R.drawable.ic_sage_right)
+        lateinit var batches: View
+        val batchesTitle = getString(R.string.v542_stock_batches)
+        fun batchCount(count: Int) = resources.getQuantityString(R.plurals.v542_stock_batch_count, count, count)
+        batches = ui.actionRow(batchesTitle, batchCount(selected.batches.size), null, chevron) {
+            val expanded = batchList.visibility != View.VISIBLE
+            if (!expanded && batchList.hasFocus()) {
+                ViewCompat.getWindowInsetsController(batches)?.hide(WindowInsetsCompat.Type.ime())
+                batches.requestFocus()
+            }
+            batchList.visibility = if (expanded) View.VISIBLE else View.GONE
+            chevron.setImageResource(if (expanded) R.drawable.ic_sage_down else R.drawable.ic_sage_right)
+            ViewCompat.setStateDescription(batches, getString(if (expanded) R.string.sage_expanded else R.string.sage_collapsed))
+        }.apply {
+            id = R.id.v542_stock_batches_toggle
+            ViewCompat.setStateDescription(this, getString(R.string.sage_collapsed))
+        }
+        var renderedBatchIds = emptyList<String>()
+        fun updateProductViews() {
+            quantity.text = product.quantityLabel
+            decrease.isEnabled = product.batches.any { it.quantity >= product.unit.step }
+            increase.isEnabled = product.batches.any { it.quantity + product.unit.step <= product.unit.maximum }
+            val boundary = when {
+                !decrease.isEnabled -> getString(R.string.inventory_minimum_hint)
+                !increase.isEnabled -> getString(R.string.inventory_maximum_hint)
+                else -> null
+            }
+            quantity.contentDescription = listOfNotNull(
+                getString(R.string.inventory_quantity_label, product.quantityLabel), boundary,
+            ).joinToString(". ")
+            if (decrease.hasFocus() && !decrease.isEnabled || increase.hasFocus() && !increase.isEnabled) {
+                quantity.isFocusableInTouchMode = true
+                quantity.requestFocus()
+            }
+            showStockSummary(summary, product.category, product.earliestExpiry, product.minimumStock,
+                product.unit, R.string.v542_earliest_expiry)
+            product.warnings(state.currentLocalDate()).forEach {
+                summary.addView(bodyText(inventoryWarningLabel(it)).apply {
+                    setTextColor(ui.color(R.color.pantry_on_surface_variant))
+                })
+            }
+            val ids = product.batches.map(InventoryItem::id)
+            if (ids != renderedBatchIds) {
+                batchList.removeAllViews()
+                product.batches.forEachIndexed { index, batch ->
+                    if (index > 0) batchList.addView(space(8))
+                    batchList.addView(stockBatchCard(batch.id, index + 1, provenance[batch.id],
+                        current = { product.batches.firstOrNull { it.id == batch.id } },
+                        onSaved = { refresh() }))
+                }
+                renderedBatchIds = ids
+            }
+            ui.updateActionRowLabel(batches, batchesTitle, batchCount(ids.size))
+            product.batches.forEach { batch ->
+                batchList.findViewWithTag<TextView>("inventory-batch-remaining:${batch.id}").text =
+                    getString(R.string.v542_batch_remaining, batch.quantityLabel)
+                batchList.findViewWithTag<TextView>("inventory-batch-expiry:${batch.id}").apply {
+                    val date = batch.household.expiryDate
+                    visibility = if (date == null) View.GONE else View.VISIBLE
+                    text = date?.let { getString(R.string.inventory_expiry_summary, PurchaseDateInput.display(it)) }
+                }
+            }
+        }
+        refresh = {
+            InventoryProduct.group(state.inventory).firstOrNull { stock ->
+                stock.batches.any { it.id == selected.id }
+            }?.let {
+                product = it
+                updateProductViews()
+            }
+            updateInventoryBrowseResults()
+        }
+        val batchSection = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(batches)
+            addView(batchList)
+        }
+        val metadata = InventoryMetadata(category = product.category, minimumStock = product.minimumStock)
+        val save = addStockMetadataEditor(body, summary, metadata, product.unit, batchSection, allowExpiry = false) { edited ->
+            state.editInventoryProductMetadata(product, edited.category, edited.minimumStock).also { saved ->
+                if (saved) refresh()
+            }
+        }
+        body.addView(batchSection)
+        updateProductViews()
+        showInventorySheet(selected.name, body, save, pinnedContent = quantitySection.takeIf { pinQuantity }) {
+            restoreInventoryRowFocus(product.id, restoreKeyboard, restoreReader)
+        }
+    }
+
+    private fun stockBatchCard(
+        id: String,
+        number: Int,
+        provenance: InventoryBatchProvenance?,
+        current: () -> InventoryItem?,
+        onSaved: () -> Unit,
+    ): View = ui.card {
+        tag = "inventory-batch:$id"
+        addView(sectionTitle(getString(R.string.v542_stock_batch, number)).apply {
+            ViewCompat.setAccessibilityHeading(this, true)
+        })
+        addView(bodyText("").apply { tag = "inventory-batch-remaining:$id" })
+        provenance?.let { purchase ->
+            val purchased = purchase.purchasedUnit?.quantityLabel(purchase.purchasedQuantity)
+                ?: purchase.purchasedQuantity.toPlainString()
+            addView(bodyText(getString(R.string.v542_batch_purchased, purchased)))
+            addView(bodyText(getString(R.string.v542_batch_purchase_date, PurchaseDateInput.display(purchase.purchaseDate))))
+            addView(bodyText(getString(R.string.v542_batch_receipt, purchase.storeName)))
+        }
+        addView(bodyText("").apply { tag = "inventory-batch-expiry:$id" })
+        var editor: LinearLayout? = null
+        val chevron = ui.icon(R.drawable.ic_sage_right)
+        lateinit var edit: View
+        fun closeEditor() {
+            val openEditor = editor ?: return
+            ViewCompat.getWindowInsetsController(edit)?.hide(WindowInsetsCompat.Type.ime())
+            if (openEditor.hasFocus()) edit.requestFocus()
+            removeView(openEditor)
+            editor = null
+            chevron.setImageResource(R.drawable.ic_sage_right)
+            ViewCompat.setStateDescription(edit, getString(R.string.sage_collapsed))
+        }
+        edit = ui.actionRow(getString(R.string.v542_edit_batch_expiry), null, null, chevron) {
+            val batch = current() ?: return@actionRow
+            if (editor != null) {
+                closeEditor()
+            } else {
+                val form = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.VERTICAL }
+                val expiry = addStockExpiryField(form, batch.household.expiryDate, R.id.v542_batch_expiry_input)
+                val feedback = bodyText(getString(R.string.inventory_change_failed)).apply {
+                    setTextColor(ui.color(R.color.pantry_error))
+                    accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+                    visibility = View.GONE
+                }
+                form.addView(feedback)
+                val save = ui.actionButton(getString(R.string.live_review_edit_save), PantryActionStyle.PRIMARY,
+                    viewId = R.id.v542_batch_expiry_save) {
+                    val text = expiry.field.text.toString()
+                    val date = stockExpiryValue(text)
+                    if (text.isNotBlank() && date == null) {
+                        applyReviewFieldError(expiry, getString(R.string.v51_date_invalid))
+                        focusInvalidField(expiry)
+                    } else if (state.editInventoryBatchExpiry(batch, date)) {
+                        closeEditor()
+                        onSaved()
+                    } else {
+                        feedback.visibility = View.VISIBLE
+                    }
+                }
+                val cancel = ui.actionButton(getString(R.string.live_review_edit_cancel), PantryActionStyle.SECONDARY) {
+                    closeEditor()
+                }
+                form.addView(reviewActionPair(cancel, save))
+                editor = form
+                addView(form)
+                chevron.setImageResource(R.drawable.ic_sage_down)
+                ViewCompat.setStateDescription(edit, getString(R.string.sage_expanded))
+                form.post { form.requestRectangleOnScreen(Rect(0, 0, form.width, minOf(dp(150), form.height)), true) }
+            }
+        }.apply {
+            tag = "inventory-batch-edit:$id"
+            ViewCompat.setStateDescription(this, getString(R.string.sage_collapsed))
+        }
+        addView(edit)
+    }
+
     private fun inventoryUnitChoice(
         initial: InventoryUnit,
         labelResource: Int = R.string.inventory_unit_value,
@@ -4348,31 +4563,44 @@ class MainActivity : ComponentActivity() {
         return control
     }
 
-    private inner class StockMetadataFields(form: LinearLayout, initial: InventoryMetadata) {
+    private fun addStockExpiryField(form: LinearLayout, initial: LocalDate?, viewId: Int): ReviewFieldUi {
+        val expiry = reviewField("", getString(R.string.inventory_expiry_optional),
+            initial?.let(PurchaseDateInput::display).orEmpty(), "", viewId = viewId)
+        configureManualDatePicker(expiry, expiry = true)
+        form.addView(expiry.container)
+        val clear = ui.actionButton(getString(R.string.inventory_clear_expiry), PantryActionStyle.TERTIARY) {
+            expiry.field.text.clear()
+            applyReviewFieldError(expiry, null)
+        }
+        form.addView(clear)
+        fun updateExpiry() {
+            clear.visibility = if (expiry.field.text.isNotEmpty()) View.VISIBLE else View.GONE
+            applyReviewFieldError(expiry, null)
+        }
+        expiry.field.addTextChangedListener(simpleTextWatcher(::updateExpiry))
+        updateExpiry()
+        return expiry
+    }
+
+    private fun stockExpiryValue(text: String): LocalDate? =
+        PurchaseDateInput.parse(text)?.takeIf { it.year in 1..9999 }
+
+    private inner class StockMetadataFields(form: LinearLayout, initial: InventoryMetadata, allowExpiry: Boolean = true) {
         private var category = initial.category
-        private val expiry = reviewField("", getString(R.string.inventory_expiry_optional),
-            initial.expiryDate?.let(PurchaseDateInput::display).orEmpty(), "", viewId = R.id.inventory_expiry)
+        private val expiry: ReviewFieldUi?
         private val minimum = reviewField("", getString(R.string.inventory_minimum_optional),
             initial.minimumStock?.toPlainString().orEmpty(), "",
             type = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL, viewId = R.id.inventory_minimum)
 
         init {
-            configureManualDatePicker(expiry, expiry = true)
             form.addView(space(8))
             form.addView(inventoryCategoryChoice(category) { category = it })
-            form.addView(space(8))
-            form.addView(expiry.container)
-            val clear = ui.actionButton(getString(R.string.inventory_clear_expiry), PantryActionStyle.TERTIARY) {
-                expiry.field.text.clear()
-                applyReviewFieldError(expiry, null)
+            expiry = if (allowExpiry) {
+                form.addView(space(8))
+                addStockExpiryField(form, initial.expiryDate, R.id.inventory_expiry)
+            } else {
+                null
             }
-            form.addView(clear)
-            fun updateExpiry() {
-                clear.visibility = if (expiry.field.text.isNotEmpty()) View.VISIBLE else View.GONE
-                applyReviewFieldError(expiry, null)
-            }
-            expiry.field.addTextChangedListener(simpleTextWatcher(::updateExpiry))
-            updateExpiry()
             minimum.inputSurface.addView(ui.iconButton(R.drawable.ic_sage_info,
                 getString(R.string.inventory_minimum_info), R.id.inventory_minimum_info) {
                 ui.showInformationPopup(minimum.inputSurface, getString(R.string.inventory_minimum_title),
@@ -4386,43 +4614,71 @@ class MainActivity : ComponentActivity() {
         fun clearMinimum() { minimum.field.text.clear() }
 
         fun read(unit: InventoryUnit): InventoryMetadata? {
-            val rawDate = expiry.field.text.toString()
-            val date = PurchaseDateInput.parse(rawDate)?.takeIf { it.year in 1..9999 }
+            val rawDate = expiry?.field?.text?.toString().orEmpty()
+            val date = stockExpiryValue(rawDate)
             val rawMinimum = minimum.field.text.toString()
             val threshold = unit.parse(rawMinimum)?.takeIf(unit::stores)
             val badDate = rawDate.isNotBlank() && date == null
             val badMinimum = rawMinimum.isNotBlank() && threshold == null
-            applyReviewFieldError(expiry, getString(R.string.v51_date_invalid).takeIf { badDate })
+            expiry?.let { applyReviewFieldError(it, getString(R.string.v51_date_invalid).takeIf { badDate }) }
             applyReviewFieldError(minimum, getString(R.string.inventory_minimum_invalid).takeIf { badMinimum })
             if (badDate || badMinimum) {
-                focusInvalidField(if (badDate) expiry else minimum)
+                focusInvalidField(if (badDate) requireNotNull(expiry) else minimum)
                 return null
             }
             return InventoryMetadata(category, date, threshold)
         }
     }
 
+    private fun showStockSummary(
+        summary: LinearLayout,
+        category: InventoryCategory,
+        expiry: LocalDate?,
+        minimum: BigDecimal?,
+        unit: InventoryUnit,
+        expiryLabel: Int = R.string.inventory_expiry_summary,
+    ) {
+        summary.removeAllViews()
+        summary.addView(bodyText(getString(R.string.inventory_category_value, inventoryCategoryLabel(category))))
+        expiry?.let { summary.addView(bodyText(getString(expiryLabel, PurchaseDateInput.display(it)))) }
+        minimum?.let {
+            summary.addView(bodyText(getString(R.string.v54_inventory_minimum_summary, unit.quantityLabel(it))))
+        }
+    }
+
     private fun addStockMetadataEditor(body: LinearLayout, item: InventoryItem, managementActions: View): View {
         val summary = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         fun showSummary(stock: InventoryItem) {
-            summary.removeAllViews()
             val details = stock.household
-            summary.addView(bodyText(getString(R.string.inventory_category_value, inventoryCategoryLabel(details.category))))
-            details.expiryDate?.let {
-                summary.addView(bodyText(getString(R.string.inventory_expiry_summary, PurchaseDateInput.display(it))))
-            }
-            details.minimumStock?.let {
-                summary.addView(bodyText(getString(R.string.v54_inventory_minimum_summary, stock.unit.quantityLabel(it))))
-            }
+            showStockSummary(summary, details.category, details.expiryDate, details.minimumStock, stock.unit)
         }
         showSummary(item)
+        return addStockMetadataEditor(body, summary, item.household, item.unit, managementActions) { metadata ->
+            state.editInventoryMetadata(item.id, item.unit, metadata).also { saved ->
+                if (saved) {
+                    state.inventory.firstOrNull { it.id == item.id }?.let(::showSummary)
+                    updateInventoryBrowseResults()
+                }
+            }
+        }
+    }
+
+    private fun addStockMetadataEditor(
+        body: LinearLayout,
+        summary: View,
+        initial: InventoryMetadata,
+        unit: InventoryUnit,
+        managementActions: View,
+        allowExpiry: Boolean = true,
+        saveMetadata: (InventoryMetadata) -> Boolean,
+    ): View {
         body.addView(summary)
         val form = LinearLayout(this).apply {
             id = R.id.v54_stock_details_editor
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
         }
-        val fields = StockMetadataFields(form, item.household)
+        val fields = StockMetadataFields(form, initial, allowExpiry)
         val feedback = bodyText(getString(R.string.inventory_change_failed)).apply {
             setTextColor(ui.color(R.color.pantry_error))
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
@@ -4437,6 +4693,9 @@ class MainActivity : ComponentActivity() {
             if (!expanded) {
                 ViewCompat.getWindowInsetsController(toggle)?.hide(WindowInsetsCompat.Type.ime())
                 if (form.hasFocus() || save.hasFocus()) toggle.requestFocus()
+            } else if (managementActions.hasFocus()) {
+                ViewCompat.getWindowInsetsController(toggle)?.hide(WindowInsetsCompat.Type.ime())
+                toggle.requestFocus()
             }
             form.visibility = if (expanded) View.VISIBLE else View.GONE
             save.visibility = form.visibility
@@ -4456,15 +4715,13 @@ class MainActivity : ComponentActivity() {
         save = ui.actionButton(getString(R.string.sage_save_changes), PantryActionStyle.PRIMARY,
             viewId = android.R.id.button1) {
             feedback.visibility = View.GONE
-            val metadata = fields.read(item.unit) ?: return@actionButton
-            if (!state.editInventoryMetadata(item.id, item.unit, metadata)) {
+            val metadata = fields.read(unit) ?: return@actionButton
+            if (!saveMetadata(metadata)) {
                 feedback.visibility = View.VISIBLE
                 feedback.post { feedback.requestRectangleOnScreen(Rect(0, 0, feedback.width, feedback.height), true) }
                 return@actionButton
             }
-            state.inventory.firstOrNull { it.id == item.id }?.let(::showSummary)
             setExpanded(false)
-            updateInventoryBrowseResults()
         }.apply { visibility = View.GONE }
         return save
     }
@@ -4638,12 +4895,16 @@ class MainActivity : ComponentActivity() {
             renderPendingInventorySuccess()
             return true
         }
+        showInventoryAdjustmentFailure()
+        return false
+    }
+
+    private fun showInventoryAdjustmentFailure() {
         AlertDialog.Builder(this)
             .setTitle(R.string.manual_inventory_quantity_failed_title)
             .setMessage(R.string.manual_inventory_quantity_failed)
             .setPositiveButton(android.R.string.ok, null)
             .show()
-        return false
     }
 
     private fun sticky(action: View) {

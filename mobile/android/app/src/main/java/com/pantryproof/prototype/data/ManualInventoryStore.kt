@@ -77,10 +77,13 @@ internal class ManualInventoryStore(
     }
 
     override fun update(change: (List<InventoryItem>) -> List<InventoryItem>?): List<InventoryItem>? =
+        updateStock { rows, _ -> change(rows) }
+
+    fun updateStock(change: (List<InventoryItem>, List<PurchaseRecord>) -> List<InventoryItem>?): List<InventoryItem>? =
         synchronized(lock) {
             storageResult {
                 val current = readSnapshot()
-                val updated = change(current.rows) ?: return@storageResult null
+                val updated = change(current.rows, current.history) ?: return@storageResult null
                 if (updated != current.rows) writeSnapshot(current.copy(rows = updated))
                 updated
             }

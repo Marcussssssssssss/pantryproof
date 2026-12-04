@@ -13,7 +13,7 @@ class SageInventoryGroupsTest {
 
     @Test fun groupsPreserveExactProjectedOrderAndCountsAcrossSources() {
         val rows = listOf(row("live-receipt-one", fruit), row("manual-receipt-two", fruit), row("stock-base", dry))
-        val groups = sageCategoryGroups(rows, rows)
+        val groups = sageCategoryGroups(rows, rows) { it.household.category }
         assertEquals(rows, groups.values.flatten())
         assertEquals(mapOf(fruit to 2, dry to 1), groups.mapValues { it.value.size })
     }
@@ -33,12 +33,12 @@ class SageInventoryGroupsTest {
             InventoryBrowseProjection.Sort.QUANTITY_DESCENDING to listOf(pears, apples, scannedApples),
         )
         expectations.forEach { (sort, expected) ->
-            val groups = sageCategoryGroups(rows, InventoryBrowseProjection(sort = sort).project(rows))
+            val groups = sageCategoryGroups(rows, InventoryBrowseProjection(sort = sort).project(rows)) { it.household.category }
             assertEquals(listOf(fruit, dry), groups.keys.toList())
             assertEquals(listOf(expected, listOf(beans)), groups.values.toList())
         }
         val manual = InventoryBrowseProjection(query = "market", source = InventoryBrowseProjection.Source.MANUAL)
-        assertEquals(mapOf(fruit to listOf(pears, apples)), sageCategoryGroups(rows, manual.project(rows)))
+        assertEquals(mapOf(fruit to listOf(pears, apples)), sageCategoryGroups(rows, manual.project(rows)) { it.household.category })
     }
 
     @Test fun appendedRecordsAndFilteredResultsKeepStableHeaderOrder() {
@@ -46,7 +46,7 @@ class SageInventoryGroupsTest {
         val rows = listOf(row("stock-base", misc), row("manual-inventory-b", dry), row("receipt-c", fruit))
         val appended = rows + row("manual-inventory-d", dry) + row("manual-inventory-e", misc)
         val projection = InventoryBrowseProjection(query = "inventory", sort = InventoryBrowseProjection.Sort.NAME)
-        val groups = sageCategoryGroups(appended, projection.project(appended))
+        val groups = sageCategoryGroups(appended, projection.project(appended)) { it.household.category }
         assertEquals(listOf(misc, dry), groups.keys.toList())
         assertEquals(listOf(appended.last(), appended[1], appended[3]), groups.values.flatten())
     }

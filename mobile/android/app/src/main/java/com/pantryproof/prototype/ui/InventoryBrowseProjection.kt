@@ -1,10 +1,12 @@
 package com.pantryproof.prototype.ui
 
 import com.pantryproof.prototype.data.InventoryItem
+import com.pantryproof.prototype.data.InventoryProduct
 import com.pantryproof.prototype.data.ManualInventoryStore
+import java.math.BigDecimal
 import java.util.Locale
 
-/** Session UI controls only. Projection returns original items without changing stock or order. */
+/** Session UI controls only. Projects stock or product rows without changing saved inventory. */
 internal class InventoryBrowseProjection(
     var query: String = "",
     var sort: Sort = Sort.ORIGINAL,
@@ -13,23 +15,36 @@ internal class InventoryBrowseProjection(
     enum class Sort { ORIGINAL, NAME, QUANTITY_ASCENDING, QUANTITY_DESCENDING }
     enum class Source { ALL, BASELINE, RECEIPT_PREVIEW, MANUAL, LIVE, STANDALONE }
 
-    fun project(inventory: List<InventoryItem>): List<InventoryItem> {
-        val needle = query.trim()
-        val matches = inventory.withIndex().filter {
-            it.value.name.contains(needle, ignoreCase = true) &&
-                (source == Source.ALL || sourceOf(it.value) == source)
+    fun project(inventory: List<InventoryItem>): List<InventoryItem> =
+        browse(inventory, InventoryItem::name, InventoryItem::quantity) { sourceOf(it) == source }
+
+    fun projectProducts(products: List<InventoryProduct>): List<InventoryProduct> =
+        browse(products, InventoryProduct::name, InventoryProduct::quantity) { product ->
+            product.batches.any { sourceOf(it) == source }
+        }
+
+    private fun <T> browse(
+        entries: List<T>,
+        name: (T) -> String,
+        quantity: (T) -> BigDecimal,
+        matchesSource: (T) -> Boolean,
+    ): List<T> {
+        val needle = InventoryProduct.normalize(query)
+        val matches = entries.withIndex().filter {
+            InventoryProduct.normalize(name(it.value)).contains(needle) &&
+                (source == Source.ALL || matchesSource(it.value))
         }
         val ordered = when (sort) {
             Sort.ORIGINAL -> matches
             Sort.NAME -> matches.sortedWith(
-                compareBy<IndexedValue<InventoryItem>> { it.value.name.lowercase(Locale.ROOT) }
+                compareBy<IndexedValue<T>> { name(it.value).lowercase(Locale.ROOT) }
                     .thenBy { it.index },
             )
             Sort.QUANTITY_ASCENDING -> matches.sortedWith(
-                compareBy<IndexedValue<InventoryItem>> { it.value.quantity }.thenBy { it.index },
+                compareBy<IndexedValue<T>> { quantity(it.value) }.thenBy { it.index },
             )
             Sort.QUANTITY_DESCENDING -> matches.sortedWith(
-                compareByDescending<IndexedValue<InventoryItem>> { it.value.quantity }.thenBy { it.index },
+                compareByDescending<IndexedValue<T>> { quantity(it.value) }.thenBy { it.index },
             )
         }
         return ordered.map { it.value }

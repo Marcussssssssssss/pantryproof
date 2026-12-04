@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <item name="v542_product_details" type="id" />
+    <item name="v542_product_quantity" type="id" />
+    <item name="v542_stock_batches_toggle" type="id" />
+    <item name="v542_stock_batches" type="id" />
+    <item name="v542_batch_expiry_input" type="id" />
+    <item name="v542_batch_expiry_save" type="id" />
+    <string name="v542_stock_batches">Stock batches</string>
+    <plurals name="v542_stock_batch_count">
+        <item quantity="one">%d batch</item>
+        <item quantity="other">%d batches</item>
+    </plurals>
+    <string name="v542_stock_batch">Batch %1$d</string>
+    <string name="v542_earliest_expiry">Earliest expiry: %1$s</string>
+    <string name="v542_batch_remaining">Remaining: %1$s</string>
+    <string name="v542_batch_purchased">Purchased: %1$s</string>
+    <string name="v542_batch_purchase_date">Purchase date: %1$s</string>
+    <string name="v542_batch_receipt">Receipt: %1$s</string>
+    <string name="v542_edit_batch_expiry">Edit batch expiry</string>
+</resources>

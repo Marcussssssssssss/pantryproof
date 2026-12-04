@@ -1,6 +1,8 @@
 package com.pantryproof.prototype.ui
 
+import com.pantryproof.prototype.data.InventoryCategory
 import com.pantryproof.prototype.data.InventoryItem
+import com.pantryproof.prototype.data.InventoryProduct
 import com.pantryproof.prototype.data.InventoryUnit
 import com.pantryproof.prototype.data.InventoryMetadata
 import com.pantryproof.prototype.data.ManualInventoryPersistence
@@ -9,7 +11,9 @@ import com.pantryproof.prototype.data.Receipt
 import com.pantryproof.prototype.data.PurchaseSource
 import com.pantryproof.prototype.data.PurchasedRow
 import com.pantryproof.prototype.data.ReceiptConfirmationMode
+import com.pantryproof.prototype.data.adjustProductBatches
 import com.pantryproof.prototype.data.confirmationDigest
+import com.pantryproof.prototype.data.inventoryBatchProvenance
 import com.pantryproof.prototype.data.sha256
 import com.pantryproof.prototype.data.ReceiptPresentationUiResult
 import com.pantryproof.prototype.data.ReceiptPresentationSource
@@ -245,6 +249,52 @@ class PantryUiState internal constructor(
     internal fun editInventoryMetadata(id: String, unit: InventoryUnit, household: InventoryMetadata): Boolean {
         if (!ManualInventoryStore.isDurableRowId(id) || !household.validFor(unit)) return false
         return updateCommittedRow(id, unit) { it.copy(household = household) }
+    }
+
+    internal fun editInventoryBatchExpiry(batch: InventoryItem, expiryDate: LocalDate?): Boolean =
+        updateManualInventory { committed ->
+            val current = committed.firstOrNull { it.id == batch.id } ?: return@updateManualInventory null
+            if (current.unit != batch.unit || current.household.expiryDate != batch.household.expiryDate) {
+                return@updateManualInventory null
+            }
+            val metadata = current.household.copy(expiryDate = expiryDate)
+            if (!metadata.validFor(current.unit)) return@updateManualInventory null
+            committed.map { if (it.id == current.id) current.copy(household = metadata) else it }
+        }
+
+    internal fun editInventoryProductMetadata(
+        product: InventoryProduct,
+        category: InventoryCategory,
+        minimumStock: BigDecimal?,
+    ): Boolean {
+        if (!InventoryMetadata(category, minimumStock = minimumStock).validFor(product.unit)) return false
+        return updateInventoryProduct(product) { batches, _ ->
+            batches.map { it.copy(household = it.household.copy(category = category, minimumStock = minimumStock)) }
+        }
+    }
+
+    internal fun adjustInventoryProduct(product: InventoryProduct, delta: Int): Boolean =
+        updateInventoryProduct(product) { batches, history ->
+            adjustProductBatches(batches, inventoryBatchProvenance(history), delta)
+        }
+
+    private fun updateInventoryProduct(
+        product: InventoryProduct,
+        change: (List<InventoryItem>, List<PurchaseRecord>) -> List<InventoryItem>?,
+    ): Boolean {
+        if (product.batches.size < 2) return false
+        val ids = product.batches.map(InventoryItem::id)
+        val committed = receiptStore?.updateStock { rows, history ->
+            val current = InventoryProduct.group(rows).firstOrNull { it.id == product.id } ?: return@updateStock null
+            if (current.batches.map(InventoryItem::id) != ids || current.unit != product.unit ||
+                current.category != product.category || current.minimumStock != product.minimumStock ||
+                current.name != product.name
+            ) return@updateStock null
+            val changed = change(current.batches, history)?.associateBy(InventoryItem::id) ?: return@updateStock null
+            rows.map { changed[it.id] ?: it }
+        } ?: return false
+        applyCommittedInventory(committed)
+        return true
     }
 
     internal fun deleteInventoryItem(id: String): Boolean = updateExistingInventoryItem(id) { null }
