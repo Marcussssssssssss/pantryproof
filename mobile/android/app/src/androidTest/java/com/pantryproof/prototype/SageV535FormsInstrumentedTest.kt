@@ -1,6 +1,7 @@
 package com.pantryproof.prototype
 
 import android.graphics.Bitmap
+import android.graphics.Rect
 import android.graphics.drawable.LayerDrawable
 import android.os.ParcelFileDescriptor.AutoCloseInputStream
 import android.os.SystemClock
@@ -24,6 +25,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.pantryproof.prototype.data.InventoryUnit
 import com.pantryproof.prototype.data.ManualInventoryStore
+import org.hamcrest.Matcher
 import org.hamcrest.Matchers.allOf
 import org.hamcrest.Matchers.equalTo
 import org.hamcrest.Matchers.not
@@ -133,7 +135,7 @@ class SageV535FormsInstrumentedTest {
             onView(withId(R.id.review_item_0_description)).perform(sageScrollTo(), replaceText("Fresh chicken"))
             chooseUnit("Purchase unit: Not specified")
             onView(withId(R.id.review_item_0_quantity)).perform(replaceText("0.750"), closeSoftKeyboard())
-            onView(withId(R.id.inventory_category)).perform(sageScrollTo(), click())
+            openAlignedDropdown(withId(R.id.inventory_category), R.id.inventory_category_choices)
             onView(withText("Meat & Seafood")).inRoot(isPlatformPopup()).perform(click())
             assertManualSelectors("Category: Meat & Seafood")
             screenshot("04-manual-receipt")
@@ -253,8 +255,32 @@ class SageV535FormsInstrumentedTest {
     }
 
     private fun chooseUnit(label: String) {
-        onView(withText(label)).perform(sageScrollTo(), click())
+        openAlignedDropdown(withText(label), R.id.inventory_sort_choices)
         onView(withText("kg")).inRoot(isPlatformPopup()).perform(click())
+    }
+
+    private fun openAlignedDropdown(anchorMatcher: Matcher<View>, listId: Int) {
+        val anchorBounds = Rect()
+        val windowBounds = Rect()
+        val anchor = onView(anchorMatcher).perform(sageScrollTo())
+        anchor.check { view, missing ->
+            if (missing != null) throw missing
+            val field = requireNotNull(view)
+            val (x, y) = IntArray(2).also(field::getLocationOnScreen)
+            anchorBounds.set(x, y, x + field.width, y + field.height)
+            field.getWindowVisibleDisplayFrame(windowBounds)
+        }.perform(click())
+        onView(withId(listId)).inRoot(isPlatformPopup()).check { view, missing ->
+            if (missing != null) throw missing
+            val menu = requireNotNull(view)
+            val (x, y) = IntArray(2).also(menu::getLocationOnScreen)
+            val bounds = Rect(x, y, x + menu.width, y + menu.height)
+            val gap = context.resources.getDimensionPixelSize(R.dimen.pantry_dropdown_gap)
+            assertEquals(anchorBounds.left, bounds.left)
+            assertEquals(anchorBounds.right, bounds.right)
+            assertTrue(windowBounds.contains(bounds))
+            assertTrue(bounds.top - anchorBounds.bottom == gap || anchorBounds.top - bounds.bottom == gap)
+        }
     }
 
     private fun screenshot(name: String) {

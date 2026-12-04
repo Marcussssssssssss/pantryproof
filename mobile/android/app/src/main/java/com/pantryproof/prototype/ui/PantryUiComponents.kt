@@ -24,7 +24,7 @@ import android.widget.FrameLayout
 import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
-import android.widget.ListPopupWindow
+import android.widget.ListView
 import android.widget.PopupWindow
 import android.widget.Spinner
 import android.widget.ScrollView
@@ -494,35 +494,66 @@ class PantryUiComponents(private val context: Context) {
         anchor: View, labels: Array<String>, selected: Int, listId: Int = R.id.inventory_sort_choices,
         onSelected: (Int) -> Unit,
     ) {
-        val surface = popupSurface()
-        val bounds = android.graphics.Rect()
-        anchor.getWindowVisibleDisplayFrame(bounds)
-        val availableWidth = bounds.width().takeIf { it > 0 } ?: resources.displayMetrics.widthPixels
-        val popup = ListPopupWindow(context, null, android.R.attr.listPopupWindowStyle).apply {
-            anchorView = anchor
-            isModal = true
-            inputMethodMode = ListPopupWindow.INPUT_METHOD_NEEDED
-            setDropDownGravity(Gravity.END)
-            verticalOffset = space(1)
-            setBackgroundDrawable(surface)
-            setListSelector(context.getDrawable(R.drawable.sage_popup_selector))
-            setContentWidth(minOf(space(10) * 8, availableWidth - pageGutter() * 2))
-            setAdapter(object : ArrayAdapter<String>(context, android.R.layout.simple_list_item_1, labels) {
+        if (anchor.width == 0 || labels.isEmpty()) return
+        val bounds = Rect().also(anchor::getWindowVisibleDisplayFrame)
+        val inset = space(1)
+        val maxRowWidth = bounds.width() - 2 * inset
+        if (maxRowWidth <= 0) return
+        val iconAnchor = anchor is ImageButton
+        val rows = labels.mapIndexed { index, label -> choiceRow(label, index == selected, null) }
+        val wrapHeight = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+        // An icon has no field edges to match. Keep its labels readable and align to the icon's end.
+        val width = if (iconAnchor) {
+            val widthLimit = View.MeasureSpec.makeMeasureSpec(maxRowWidth, View.MeasureSpec.AT_MOST)
+            maxOf(anchor.width, rows.maxOf { row ->
+                row.measure(widthLimit, wrapHeight)
+                row.measuredWidth + 2 * inset
+            })
+        } else anchor.width
+        val popupWidth = minOf(width, bounds.width())
+        val exactWidth = View.MeasureSpec.makeMeasureSpec((popupWidth - 2 * inset).coerceAtLeast(0), View.MeasureSpec.EXACTLY)
+        val desiredHeight = rows.sumOf { row ->
+            row.measure(exactWidth, wrapHeight)
+            row.measuredHeight
+        } + 2 * inset
+
+        val (anchorX, anchorY) = IntArray(2).also(anchor::getLocationOnScreen)
+        val gap = resources.getDimensionPixelSize(R.dimen.pantry_dropdown_gap)
+        val below = bounds.bottom - anchorY - anchor.height - gap
+        val above = anchorY - bounds.top - gap
+        val opensAbove = below < desiredHeight && above > below
+        val height = minOf(desiredHeight, if (opensAbove) above else below)
+        if (height <= 0) return
+        val preferredLeft = if (iconAnchor && anchor.layoutDirection != View.LAYOUT_DIRECTION_RTL) {
+            anchorX + anchor.width - popupWidth
+        } else anchorX
+        val left = preferredLeft.coerceIn(bounds.left, bounds.right - popupWidth)
+        val verticalOffset = if (opensAbove) -anchor.height - height - gap else gap
+        val list = ListView(context).apply {
+            id = listId
+            divider = null
+            setPadding(inset, inset, inset, inset)
+            this.selector = context.getDrawable(R.drawable.sage_popup_selector)
+            setDrawSelectorOnTop(true)
+            choiceMode = ListView.CHOICE_MODE_SINGLE
+            adapter = object : ArrayAdapter<String>(context, android.R.layout.simple_list_item_1, labels) {
                 override fun getView(position: Int, recycled: View?, parent: ViewGroup): View =
                     choiceRow(labels[position], position == selected, recycled)
-            })
+            }
+            if (selected in labels.indices) setItemChecked(selected, true)
         }
-        popup.setOnItemClickListener { _, _, position, _ ->
-            onSelected(position)
+        val popup = PopupWindow(list, popupWidth, height, true).apply {
+            setBackgroundDrawable(shape(R.color.pantry_surface_bright, R.dimen.pantry_radius_control,
+                R.color.pantry_outline_variant))
+            elevation = space(2).toFloat()
+            isOutsideTouchable = true
+            inputMethodMode = PopupWindow.INPUT_METHOD_NEEDED
+        }
+        list.setOnItemClickListener { _, _, position, _ ->
             popup.dismiss()
+            onSelected(position)
         }
-        popup.show()
-        popup.listView?.apply {
-            id = listId
-            setDrawSelectorOnTop(true)
-            choiceMode = android.widget.ListView.CHOICE_MODE_SINGLE
-            setItemChecked(selected, true)
-        }
+        popup.showAsDropDown(anchor, left - anchorX, verticalOffset, Gravity.LEFT)
     }
 
     fun styleDropdown(spinner: Spinner, options: Array<String>) {
@@ -592,7 +623,7 @@ class PantryUiComponents(private val context: Context) {
             isChecked = checked
             minimumHeight = dimen(R.dimen.pantry_touch_target)
             gravity = Gravity.CENTER_VERTICAL
-            setPaddingRelative(space(4), space(2), space(3), space(2))
+            setPaddingRelative(space(3), space(1), space(3), space(1))
             setTextColor(color(if (checked) R.color.pantry_primary else R.color.pantry_on_surface))
             setBackgroundColor(color(if (checked) R.color.pantry_primary_container else R.color.pantry_surface_bright))
             setCheckMarkDrawable(if (checked) context.getDrawable(R.drawable.ic_sage_check) else null)

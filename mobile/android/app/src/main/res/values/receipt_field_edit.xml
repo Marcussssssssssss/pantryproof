@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <item type="id" name="live_review_edit_input" />
+    <item type="id" name="live_review_edit_error" />
+    <item type="id" name="live_review_edit_cancel" />
+    <item type="id" name="live_review_edit_save" />
+    <string name="live_review_edit_title">Edit %1$s</string>
+    <string name="live_review_edit_cancel">Cancel</string>
+    <string name="live_review_edit_save">Save</string>
+    <string name="live_review_edit_unit_price_hint">Leave blank if no unit price was printed.</string>
+</resources>

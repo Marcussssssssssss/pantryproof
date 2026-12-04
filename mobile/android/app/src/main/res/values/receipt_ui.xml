@@ -2,5 +2,15 @@
 <resources>
     <item name="add_receipt_privacy" type="id" />
     <string name="live_review_suggested_value">Suggested value</string>
+    <string name="live_review_suggestion_not_found">Not found</string>
+    <string name="live_review_view_receipt">View receipt</string>
+    <string name="live_review_view_source_region">View source region</string>
+    <string name="live_review_accept">Accept</string>
+    <string name="live_review_edit">Edit</string>
+    <string name="live_review_enter_value">Enter value</string>
+    <string name="live_review_confirm_not_printed">Confirm not printed</string>
+    <string name="live_review_confirm_not_printed_hint">Confirm only if no unit price appears on the receipt.</string>
     <string name="live_review_accept_missing_unit_price">Accept missing unit price</string>
+    <string name="live_review_reject">Reject</string>
+    <string name="live_review_later">Review later</string>
 </resources>

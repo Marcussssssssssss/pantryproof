@@ -1302,6 +1302,7 @@ class MainActivity : ComponentActivity() {
         val value = field.displayed?.let { current ->
             when (field.role) {
                 ReceiptFieldRole.UNIT_PRICE, ReceiptFieldRole.LINE_TOTAL, ReceiptFieldRole.RECEIPT_TOTAL -> "RM\u00A0$current"
+                ReceiptFieldRole.PURCHASE_DATE -> PurchaseDateInput.display(current)
                 else -> current
             }
         } ?: if (field.legitimateAbsence() != null) "No unit price printed" else "No approved value"
@@ -1398,53 +1399,93 @@ class MainActivity : ComponentActivity() {
         val backend = requireNotNull(field.backend)
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(8), dp(20), dp(12))
+            setPadding(dp(22), dp(10), dp(22), dp(16))
         }
-        val dialog = AlertDialog.Builder(this).setTitle(reviewRoleLabel(backend.role))
+        val dialog = AlertDialog.Builder(this)
             .setView(ScrollView(this).apply { addView(content) })
-            .setNegativeButton(android.R.string.cancel, null).create()
-        fun action(label: String, style: PantryActionStyle, block: () -> Unit) {
-            content.addView(space(8))
-            content.addView(ui.actionButton(label, style) {
+            .create()
+        fun action(label: Int, style: PantryActionStyle, block: () -> Unit): View =
+            ui.actionButton(getString(label), style) {
                 if (liveReviewDraft !== draft) return@actionButton
                 dialog.dismiss()
                 block()
-            })
-        }
+            }
+        content.addView(LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            addView(sectionTitle(reviewRoleLabel(backend.role)).apply {
+                ViewCompat.setAccessibilityHeading(this, true)
+            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            addView(ui.iconButton(R.drawable.ic_sage_close, getString(R.string.sage_close)) { dialog.dismiss() })
+        })
+        content.addView(space(8))
+
         val selected = backend.selected
         val offer = field.offer(
             LiveReceiptReviewDraft.CandidateSource.SELECTED_PRE_REVIEW, selected.id, state.currentLocalDate(),
         )
-        val value = offer?.value ?: selected.canonical ?: selected.raw ?: "Missing"
+        val value = offer?.value?.let {
+            if (backend.role == ReceiptFieldRole.PURCHASE_DATE) PurchaseDateInput.display(it) else it
+        }
         content.addView(ui.card(R.color.pantry_surface) {
+            setPadding(dp(12), dp(12), dp(12), dp(12))
             addView(TextView(context, null, 0, R.style.TextAppearance_PantryProof_Label).apply {
                 text = getString(R.string.live_review_suggested_value)
             })
-            addView(bodyText(value))
+            addView(bodyText(value ?: getString(R.string.live_review_suggestion_not_found)))
         })
-        if (offer?.value != null) {
-            action("Accept value", PantryActionStyle.PRIMARY) {
+        fieldReceiptViewer(draft, selected.tokenIds)?.let { viewReceipt ->
+            content.addView(space(8))
+            content.addView(ui.actionButton(getString(R.string.live_review_view_receipt), PantryActionStyle.SECONDARY,
+                action = viewReceipt))
+        }
+        content.addView(space(8))
+        if (value != null && offer != null) {
+            val accept = action(R.string.live_review_accept, PantryActionStyle.PRIMARY) {
                 if (field.accept(offer, state.currentLocalDate())) preserveReviewScroll()
             }
-        }
-        addFieldSourceRegion(content, draft, selected.tokenIds)
-        action("Edit value", if (offer?.value == null) PantryActionStyle.PRIMARY else PantryActionStyle.SECONDARY) {
-            editLiveReviewField(field)
-        }
-        if (backend.role == ReceiptFieldRole.UNIT_PRICE) {
-            action("I checked that no unit price was printed", PantryActionStyle.SECONDARY) {
-                field.markPriceNotPrinted()
-                preserveReviewScroll()
+            val edit = action(R.string.live_review_edit, PantryActionStyle.SECONDARY) {
+                editLiveReviewField(field)
             }
-            if (offer?.absence != null) {
-                action(getString(R.string.live_review_accept_missing_unit_price), PantryActionStyle.TERTIARY) {
-                    if (field.accept(offer, state.currentLocalDate())) preserveReviewScroll()
+            content.addView(reviewActionPair(accept, edit))
+        } else {
+            content.addView(action(R.string.live_review_enter_value, PantryActionStyle.PRIMARY) {
+                editLiveReviewField(field)
+            })
+            if (backend.role == ReceiptFieldRole.UNIT_PRICE) {
+                content.addView(space(8))
+                content.addView(bodyText(getString(R.string.live_review_confirm_not_printed_hint)))
+                content.addView(space(8))
+                content.addView(action(R.string.live_review_confirm_not_printed, PantryActionStyle.SECONDARY) {
+                    field.markPriceNotPrinted()
+                    preserveReviewScroll()
+                })
+                if (offer?.absence != null) {
+                    content.addView(action(R.string.live_review_accept_missing_unit_price, PantryActionStyle.TERTIARY) {
+                        if (field.accept(offer, state.currentLocalDate())) preserveReviewScroll()
+                    })
                 }
             }
         }
-        action("Reject this field", PantryActionStyle.DESTRUCTIVE) { field.reject(); preserveReviewScroll() }
-        action("Leave unresolved", PantryActionStyle.TERTIARY) { field.leaveUnresolved(); preserveReviewScroll() }
+        content.addView(space(8))
+        content.addView(divider())
+        val reject = action(R.string.live_review_reject, PantryActionStyle.DESTRUCTIVE) {
+            field.reject()
+            preserveReviewScroll()
+        }
+        val reviewLater = action(R.string.live_review_later, PantryActionStyle.TERTIARY) {
+            field.leaveUnresolved()
+            preserveReviewScroll()
+        }
+        content.addView(reviewActionPair(reject, reviewLater))
         dialog.show()
+    }
+
+    private fun reviewActionPair(first: View, second: View): View = LinearLayout(this).apply {
+        gravity = Gravity.CENTER_VERTICAL
+        addView(first, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f).apply {
+            marginEnd = dp(8)
+        })
+        addView(second, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
     }
 
     private fun submittedImageView(bitmap: Bitmap) = android.widget.ImageView(this).apply {
@@ -1456,61 +1497,143 @@ class MainActivity : ComponentActivity() {
         layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
     }
 
-    private fun addFieldSourceRegion(content: LinearLayout, draft: LiveReceiptReviewDraft, ids: List<String>) {
-        val ocr = draft.wrapper?.review?.ocr ?: return
-        val indexed = ocr.tokens.associateBy { it.id }
-        val tokens = ids.mapNotNull(indexed::get)
-        if (tokens.isEmpty()) return
-        val bitmap = preparedLiveImage?.bitmap
-        val current = selectedProcessingController?.state as? ReceiptProcessingLifecycle.State.Finished
-        content.addView(space(8))
-        if (current?.request !== draft.request || bitmap == null || bitmap.width != ocr.width || bitmap.height != ocr.height) {
-            content.addView(bodyText("Source region unavailable"))
-            return
+    private fun fieldReceiptViewer(draft: LiveReceiptReviewDraft, ids: List<String>): (() -> Unit)? {
+        val image = currentLiveReceiptImage(draft.request)
+        val sourceRegion = fieldSourceRegion(draft, ids)
+        if (image == null && sourceRegion == null) return null
+        return open@{
+            if (liveReviewDraft !== draft) return@open
+            val preview = image?.takeIf { currentLiveReceiptImage(draft.request) === it }?.let(::liveReceiptPreview)
+            if (preview == null && sourceRegion != null) sourceRegion()
+            else showReceiptImageDialog(R.string.sage_original_receipt, preview, sourceRegion)
         }
-        content.addView(ui.actionButton("View source region", PantryActionStyle.TERTIARY) {
-            if (liveReviewDraft !== draft) return@actionButton
-            val points = tokens.flatMap { it.polygon }
+    }
+
+    private fun fieldSourceRegion(draft: LiveReceiptReviewDraft, ids: List<String>): (() -> Unit)? {
+        val ocr = draft.wrapper?.review?.ocr ?: return null
+        val indexed = ocr.tokens.associateBy { it.id }
+        val points = ids.mapNotNull(indexed::get).flatMap { it.polygon }
+        if (points.isEmpty()) return null
+        val bitmap = preparedLiveImage?.bitmap ?: return null
+        val current = selectedProcessingController?.state as? ReceiptProcessingLifecycle.State.Finished
+        if (current?.request !== draft.request || bitmap.width != ocr.width || bitmap.height != ocr.height) return null
+        return open@{
+            if (liveReviewDraft !== draft || selectedProcessingController?.state !== current ||
+                preparedLiveImage?.bitmap !== bitmap
+            ) return@open
             val left = (kotlin.math.floor(points.minOf { it.x }.toDouble()).toInt() - 8).coerceIn(0, bitmap.width - 1)
             val top = (kotlin.math.floor(points.minOf { it.y }.toDouble()).toInt() - 8).coerceIn(0, bitmap.height - 1)
             val right = (kotlin.math.ceil(points.maxOf { it.x }.toDouble()).toInt() + 8).coerceIn(left + 1, bitmap.width)
             val bottom = (kotlin.math.ceil(points.maxOf { it.y }.toDouble()).toInt() + 8).coerceIn(top + 1, bitmap.height)
             val crop = Bitmap.createBitmap(bitmap, left, top, right - left, bottom - top)
             showReceiptImageDialog(R.string.submitted_source_region, submittedImageView(crop))
-        })
+        }
     }
 
     private fun editLiveReviewField(field: LiveReceiptReviewDraft.Field) {
+        val draft = liveReviewDraft ?: return
         val role = field.role
-        val control = EditText(this).apply {
-            isSaveEnabled = false
-            importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
-            imeOptions = EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
-            setSingleLine()
-            setText(field.displayed ?: field.backend?.selected?.canonical.orEmpty())
-            if (role in setOf(ReceiptFieldRole.QUANTITY, ReceiptFieldRole.UNIT_PRICE, ReceiptFieldRole.LINE_TOTAL, ReceiptFieldRole.RECEIPT_TOTAL)) {
-                inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
-            }
-            if (role == ReceiptFieldRole.PURCHASE_DATE) hint = "YYYY-MM-DD"
-            if (role == ReceiptFieldRole.UNIT_PRICE && field.backend == null) hint = "Leave blank if no unit price was printed"
+        val label = reviewRoleLabel(role)
+        val isDate = role == ReceiptFieldRole.PURCHASE_DATE
+        val isUnitPrice = role == ReceiptFieldRole.UNIT_PRICE
+        val isMoney = isUnitPrice || role == ReceiptFieldRole.RECEIPT_TOTAL || role == ReceiptFieldRole.LINE_TOTAL
+        val value = field.displayed ?: field.backend?.selected?.canonical.orEmpty()
+        val binding = reviewField(
+            if (isDate) "purchaseDate" else "",
+            label,
+            if (isDate) PurchaseDateInput.display(value) else value,
+            if (isUnitPrice && field.backend == null) getString(R.string.live_review_edit_unit_price_hint) else "",
+            type = if (isMoney || role == ReceiptFieldRole.QUANTITY) {
+                InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+            } else {
+                InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+            },
+            prefix = "RM".takeIf { isMoney },
+            sessionOnly = true,
+            viewId = R.id.live_review_edit_input,
+            showLabel = false,
+        )
+        binding.field.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
+        binding.field.imeOptions = EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+        binding.field.setSelection(binding.field.length())
+        binding.helper.id = R.id.live_review_edit_error
+        binding.helper.accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        if (isDate) {
+            configureManualDatePicker(binding)
+            showCompleteDateError(binding)
         }
-        val dialog = AlertDialog.Builder(this).setTitle("Edit ${reviewRoleLabel(role).lowercase(Locale.ROOT)}")
-            .setView(control).setPositiveButton("Apply edit", null).setNegativeButton(android.R.string.cancel, null).show()
-        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-            if (!field.edit(control.text.toString(), state.currentLocalDate())) {
-                control.error = liveReviewFieldError(role)
-                return@setOnClickListener
+        binding.field.addTextChangedListener(simpleTextWatcher {
+            if (isDate) showCompleteDateError(binding) else applyReviewFieldError(binding, null)
+        })
+
+        // A printed-looking OCR suggestion can still be corrected to an explicit absence.
+        val notPrinted = field.backend?.selected?.let { selected ->
+            if (isUnitPrice && field.offer(
+                    LiveReceiptReviewDraft.CandidateSource.SELECTED_PRE_REVIEW, selected.id, state.currentLocalDate(),
+                )?.value != null
+            ) CheckBox(this).apply {
+                text = getString(R.string.live_review_confirm_not_printed)
+                minHeight = dp(48)
+                isChecked = field.legitimateAbsence() == "USER_CONFIRMED_PRICE_NOT_PRINTED"
+                binding.field.isEnabled = !isChecked
+                setOnCheckedChangeListener { _, checked ->
+                    binding.field.isEnabled = !checked
+                    if (checked) applyReviewFieldError(binding, null)
+                }
+            } else null
+        }
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(22), dp(20), dp(22), dp(20))
+            addView(sectionTitle(getString(R.string.live_review_edit_title, label.lowercase(Locale.ROOT))).apply {
+                ViewCompat.setAccessibilityHeading(this, true)
+                labelFor = binding.field.id
+            })
+            addView(space(14))
+            addView(binding.container)
+            notPrinted?.let {
+                addView(it)
+                addView(bodyText(getString(R.string.live_review_confirm_not_printed_hint)))
             }
-            if (role == ReceiptFieldRole.UNIT_PRICE && field.backend == null && control.text.isBlank()) {
+            addView(space(6))
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setView(ScrollView(this).apply { addView(content) })
+            .create()
+        val cancel = ui.actionButton(getString(R.string.live_review_edit_cancel), PantryActionStyle.SECONDARY,
+            viewId = R.id.live_review_edit_cancel) { dialog.dismiss() }
+        val save = ui.actionButton(getString(R.string.live_review_edit_save), PantryActionStyle.PRIMARY,
+            viewId = R.id.live_review_edit_save) {
+            if (liveReviewDraft !== draft) {
+                dialog.dismiss()
+                return@actionButton
+            }
+            val entered = binding.field.text.toString()
+            val today = state.currentLocalDate()
+            val date = if (isDate) PurchaseDateInput.parse(entered) else null
+            val dateError = if (isDate) purchaseDateInputError(entered, date, today) else null
+            if (dateError != null) {
+                applyReviewFieldError(binding, getString(dateError))
+                return@actionButton
+            }
+            if (notPrinted?.isChecked == true) {
+                field.markPriceNotPrinted()
+            } else if (!field.edit(date?.toString() ?: entered, today)) {
+                applyReviewFieldError(binding, liveReviewFieldError(role))
+                return@actionButton
+            } else if (isUnitPrice && field.backend == null && entered.isBlank()) {
                 field.markPriceNotPrinted()
             }
             dialog.dismiss()
             preserveReviewScroll()
         }
+        content.addView(reviewActionPair(cancel, save))
+        dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        dialog.show()
     }
 
     private fun liveReviewFieldError(role: ReceiptFieldRole): String = when (role) {
-        ReceiptFieldRole.PURCHASE_DATE -> "Enter a valid purchase date in YYYY-MM-DD."
+        ReceiptFieldRole.PURCHASE_DATE -> getString(R.string.v51_date_invalid)
         ReceiptFieldRole.QUANTITY -> "Enter a positive decimal with up to three fractional places."
         ReceiptFieldRole.STORE_NAME, ReceiptFieldRole.ITEM_DESCRIPTION -> "Enter a value."
         else -> "Enter an MYR amount with two decimal places."
@@ -1523,7 +1646,8 @@ class MainActivity : ComponentActivity() {
         else shown.offers.joinToString("\n") { offer ->
             val field = requireNotNull(fields.getValue(offer.fieldId).backend)
             val row = field.rowId?.let { id -> "Item ${draft.items.indexOfFirst { it.rowId == id } + 1} · " }.orEmpty()
-            "$row${reviewRoleLabel(field.role)} · ${offer.value}"
+            val value = offer.value?.let { if (field.role == ReceiptFieldRole.PURCHASE_DATE) PurchaseDateInput.display(it) else it }
+            "$row${reviewRoleLabel(field.role)} · $value"
         }
         AlertDialog.Builder(this).setTitle("Approve displayed values").setMessage(explanation)
             .setNegativeButton(android.R.string.cancel, null).apply {
@@ -2311,27 +2435,35 @@ class MainActivity : ComponentActivity() {
             R.drawable.ic_sage_receipt, ui.icon(R.drawable.ic_sage_right), action = onClick))
     }
 
-    private fun showReceiptImageDialog(title: Int, image: View?) {
+    private fun showReceiptImageDialog(title: Int, image: View?, sourceRegion: (() -> Unit)? = null) {
         val dialog = AlertDialog.Builder(this).setTitle(title).setPositiveButton(android.R.string.ok, null)
         if (image == null) dialog.setMessage(R.string.preview_image_unavailable_body)
         else dialog.setView(ScrollView(this).apply { addView(image) })
+        sourceRegion?.let { openRegion ->
+            dialog.setNeutralButton(R.string.live_review_view_source_region) { _, _ -> openRegion() }
+        }
         dialog.show()
     }
 
-    private fun liveReceiptImage(request: ReceiptProcessingRequest): View? {
+    private fun currentLiveReceiptImage(request: ReceiptProcessingRequest): BoundLiveImage? {
         val image = boundLiveImage ?: return null
         val finished = selectedProcessingController?.state as? ReceiptProcessingLifecycle.State.Finished
         if (currentScreen != Screen.T09_PROCESSING || finished?.request !== request ||
             selectedImageUri != image.uri || (selectedImageCrop ?: ReceiptCrop.FULL) != image.crop ||
             !canReadSelectedImage(image.uri)
         ) return null
+        return image
+    }
+
+    private fun liveReceiptPreview(image: BoundLiveImage): View? = decodePreviewBitmap(image.uri)?.let {
+        selectedImagePreview(it, image.source, inDialog = true, crop = ReceiptCrop.FULL)
+    }
+
+    private fun liveReceiptImage(request: ReceiptProcessingRequest): View? {
+        val image = currentLiveReceiptImage(request) ?: return null
         return receiptImageAction(R.string.sage_original_receipt) {
-            val current = selectedProcessingController?.state as? ReceiptProcessingLifecycle.State.Finished
-            if (boundLiveImage !== image || current?.request !== request) return@receiptImageAction
-            val preview = decodePreviewBitmap(image.uri)?.let {
-                selectedImagePreview(it, image.source, inDialog = true, crop = ReceiptCrop.FULL)
-            }
-            showReceiptImageDialog(R.string.sage_original_receipt, preview)
+            if (currentLiveReceiptImage(request) !== image) return@receiptImageAction
+            showReceiptImageDialog(R.string.sage_original_receipt, liveReceiptPreview(image))
         }
     }
 
@@ -3104,20 +3236,18 @@ class MainActivity : ComponentActivity() {
     private fun dateErrorResource(value: String): Int =
         if (value.length < 10) R.string.v51_date_incomplete else R.string.v51_date_invalid
 
-    private fun liveDateError(value: String): Int =
-        if (ReceiptValidator.purchaseDateProblem(ReceiptValidator.parsePurchaseDate(value), state.currentLocalDate()) ==
-            ReceiptValidator.PurchaseDateProblem.FUTURE
-        ) R.string.purchase_date_future else dateErrorResource(PurchaseDateInput.display(value))
+    private fun purchaseDateInputError(value: String, date: LocalDate?, today: LocalDate): Int? =
+        when (ReceiptValidator.purchaseDateProblem(date, today)) {
+            ReceiptValidator.PurchaseDateProblem.INVALID -> dateErrorResource(value)
+            ReceiptValidator.PurchaseDateProblem.FUTURE -> R.string.purchase_date_future
+            null -> null
+        }
 
     private fun showCompleteDateError(binding: ReviewFieldUi) {
         val entered = binding.field.text.toString()
-        val error = if (entered.length == 10) {
-            when (ReceiptValidator.purchaseDateProblem(PurchaseDateInput.parse(entered), state.currentLocalDate())) {
-                ReceiptValidator.PurchaseDateProblem.INVALID -> R.string.v51_date_invalid
-                ReceiptValidator.PurchaseDateProblem.FUTURE -> R.string.purchase_date_future
-                null -> null
-            }
-        } else null
+        val error = if (entered.length == 10)
+            purchaseDateInputError(entered, PurchaseDateInput.parse(entered), state.currentLocalDate())
+        else null
         applyReviewFieldError(binding, error?.let(::getString))
     }
 
@@ -3420,7 +3550,7 @@ class MainActivity : ComponentActivity() {
                     matches.addView(space(8))
                     matches.addView(ui.card {
                         addView(ui.actionRow(receipt.store,
-                            listOfNotNull("${receipt.date} · ${purchaseCount(receipt)} · RM\u00A0${receipt.total.toPlainString()}",
+                            listOfNotNull("${PurchaseDateInput.display(receipt.date)} · ${purchaseCount(receipt)} · RM\u00A0${receipt.total.toPlainString()}",
                                 getString(R.string.history_manual_source).takeIf { receipt.source == PurchaseSource.MANUAL })
                                 .joinToString(" · "),
                             R.drawable.ic_sage_receipt, ui.icon(R.drawable.ic_sage_right)) {
@@ -3450,7 +3580,7 @@ class MainActivity : ComponentActivity() {
         }
         add(ui.card {
             addView(sectionTitle(receipt.store))
-            addView(bodyText("${receipt.date} · ${purchaseCount(receipt)}"))
+            addView(bodyText("${PurchaseDateInput.display(receipt.date)} · ${purchaseCount(receipt)}"))
             if (receipt.source == PurchaseSource.MANUAL) addView(bodyText(getString(R.string.history_manual_source)))
             addView(bodyText("Receipt total · RM ${receipt.total.toPlainString()}"))
         })
@@ -3793,6 +3923,7 @@ class MainActivity : ComponentActivity() {
         manualEntry: Boolean = false,
         sessionOnly: Boolean = false,
         viewId: Int = reviewFieldId(key),
+        showLabel: Boolean = true,
     ): ReviewFieldUi {
         val allowWrap = type and InputType.TYPE_MASK_CLASS == InputType.TYPE_CLASS_TEXT
         val input = EditText(this).apply {
@@ -3855,7 +3986,7 @@ class MainActivity : ComponentActivity() {
         val container = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             if (manualEntry || sessionOnly) setPadding(0, 0, 0, dp(8))
-            addView(TextView(
+            if (showLabel) addView(TextView(
                 this@MainActivity,
                 null,
                 0,
