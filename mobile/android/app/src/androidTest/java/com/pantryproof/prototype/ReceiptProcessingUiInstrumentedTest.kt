@@ -9,7 +9,6 @@ import android.widget.TextView
 import android.widget.LinearLayout
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
-import androidx.test.espresso.Espresso.closeSoftKeyboard
 import androidx.test.espresso.Espresso.onData
 import androidx.test.espresso.Espresso.onView
 import androidx.test.espresso.Espresso.pressBack
@@ -18,15 +17,22 @@ import androidx.test.espresso.action.ViewActions.replaceText
 import androidx.test.espresso.action.ViewActions.scrollTo
 import androidx.test.espresso.assertion.ViewAssertions.doesNotExist
 import androidx.test.espresso.assertion.ViewAssertions.matches
+import androidx.test.espresso.matcher.RootMatchers.isDialog
 import androidx.test.espresso.matcher.ViewMatchers.*
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.pantryproof.prototype.contract.review.ReceiptReviewV1Decoder
+import com.pantryproof.prototype.contract.review.ReviewContext
+import com.pantryproof.prototype.contract.v1.PresentationConsumerContext
 import com.pantryproof.prototype.contract.v1.PresentationConsumerMode
+import com.pantryproof.prototype.contract.v1.ReceiptPresentationResult
 import com.pantryproof.prototype.data.*
 import com.pantryproof.prototype.data.ReceiptProcessingLifecycle.State
 import com.pantryproof.prototype.ui.LiveReceiptReviewDraft
 import com.pantryproof.prototype.ui.PantryUiState
+import com.pantryproof.prototype.ui.PurchaseDateInput
 import com.pantryproof.prototype.ui.ReceiptProcessingUiController
+import java.time.LocalDate
 import org.hamcrest.Matchers.containsString
 import org.hamcrest.Matchers.equalTo
 import org.hamcrest.Matchers.not
@@ -35,6 +41,7 @@ import org.junit.After
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.json.JSONObject
 
 @RunWith(AndroidJUnit4::class)
 class ReceiptProcessingUiInstrumentedTest {
@@ -58,10 +65,24 @@ class ReceiptProcessingUiInstrumentedTest {
 
     @Test
     fun liveReviewRendersEditsAndSelectionFromAnOfflineFixture() {
-        val context = SyntheticReceiptPresentationPayload.context.copy(mode = PresentationConsumerMode.LIVE)
-        val payload = SyntheticReceiptPresentationPayload.bytes().decodeToString()
-            .replace("SYNTHETIC_FIXTURE", "LOCAL_IMAGE").encodeToByteArray()
-        val result = M3eReceiptPresentationAdapter().decodeAndMap(payload, context)
+        val today = LocalDate.now()
+        val future = today.plusDays(1)
+        val fixture = InstrumentationRegistry.getInstrumentation().context.assets
+            .open("fixtures/01-policy-verified-correction.json").bufferedReader().use { JSONObject(it.readText()) }
+        val ids = fixture.getJSONObject("consumerContext")
+        val context = PresentationConsumerContext(
+            ids.getString("expectedRequestId"), ids.getString("expectedImageId"), PresentationConsumerMode.LIVE,
+        )
+        val envelope = fixture.getJSONObject("envelope")
+        val frame = envelope.getJSONObject("review").getJSONObject("ocrEvidence").getJSONObject("coordinateFrame")
+        val payload = envelope.toString()
+            .replace("\"SYNTHETIC_FIXTURE\"", "\"LOCAL_IMAGE\"")
+            .replace("2026-10-13", future.toString()).encodeToByteArray()
+        val parsed = ReceiptReviewV1Decoder.decode(
+            payload, ReviewContext(context, frame.getInt("imageWidth"), frame.getInt("imageHeight")),
+        )
+        assertTrue(parsed.toString(), parsed is ReceiptPresentationResult.Accepted)
+        val result = M3eReceiptPresentationAdapter().mapReview((parsed as ReceiptPresentationResult.Accepted).value)
         val request = ReceiptProcessingRequest(
             ReceiptProcessingRequest.Selection(ReceiptProcessingRequest.Owner(), context.expectedImageId),
             ReceiptProcessingRequest.Submission(),
@@ -70,32 +91,37 @@ class ReceiptProcessingUiInstrumentedTest {
         val draft = requireNotNull(LiveReceiptReviewDraft.from(
             State.Finished(request, ReceiptProcessingLifecycle.Outcome.Presentation(result)),
         ))
-        val originalDescription = draft.items.first().description.value
         launch()
-        scenario!!.onActivity { activity ->
-            MainActivity::class.java.getDeclaredField("liveReviewDraft").apply { isAccessible = true }
-                .set(activity, draft)
-            MainActivity::class.java.getDeclaredMethod("renderLiveReceiptReview", LiveReceiptReviewDraft::class.java)
-                .apply { isAccessible = true }.invoke(activity, draft)
+        fun showReview() {
+            scenario!!.onActivity { activity ->
+                MainActivity::class.java.getDeclaredField("liveReviewDraft").apply { isAccessible = true }
+                    .set(activity, draft)
+                MainActivity::class.java.getDeclaredMethod("renderLiveReceiptReview", LiveReceiptReviewDraft::class.java)
+                    .apply { isAccessible = true }.invoke(activity, draft)
+            }
         }
-
+        showReview()
         onView(withText(R.string.live_review_title)).check(matches(isDisplayed()))
         recordSageScreen("13b-offline-live-review")
-        onView(allOf(withText(originalDescription), isAssignableFrom(android.widget.EditText::class.java)))
-            .perform(sageScrollTo(), replaceText("Reviewed milk"))
-        closeSoftKeyboard()
-        val resources = InstrumentationRegistry.getInstrumentation().targetContext.resources
-        for (itemNumber in 2..draft.items.size) {
-            onView(withText(resources.getString(R.string.live_review_include_item, itemNumber)))
-                .perform(scrollTo(), click())
-        }
-        onView(withText(R.string.live_review_selection_action)).perform(sageScrollTo(), click())
-        onView(withText(R.string.live_review_confirm_title)).check(matches(isDisplayed()))
-        onView(withText(containsString("Reviewed milk"))).check(matches(isDisplayed()))
-        onView(withId(android.R.id.button2)).perform(click())
+        onView(withText(R.string.field_purchase_date)).perform(sageScrollTo(), click())
+        onView(withText(PurchaseDateInput.display(future))).inRoot(isDialog()).check(matches(isDisplayed()))
+        onView(withText(R.string.purchase_date_future)).inRoot(isDialog()).check(matches(isDisplayed()))
+        onView(withText(R.string.live_review_suggestion_not_found)).check(doesNotExist())
+        onView(withText(R.string.live_review_accept)).check(doesNotExist())
+        onView(withText(R.string.live_review_edit)).inRoot(isDialog()).perform(click())
+        onView(withId(R.id.live_review_edit_input)).inRoot(isDialog())
+            .perform(replaceText(PurchaseDateInput.display(today)))
+        onView(withId(R.id.live_review_edit_save)).inRoot(isDialog()).perform(sageScrollTo(), click())
+        showReview()
+        onView(withContentDescription("Include item 1 in inventory")).perform(sageScrollTo(), click())
+        onView(withText("Inventory unit: Not specified")).perform(sageScrollTo(), click())
+        onView(withText("each")).perform(click())
         scenario!!.onActivity {
-            val selection = draft.selection() as LiveReceiptReviewDraft.Selection.Ready
-            assertEquals(listOf("Reviewed milk"), selection.rows.map(InventoryItem::name))
+            val ready = draft.confirmation(ReceiptConfirmationMode.INVENTORY_AND_RECEIPT, today, false)
+                as LiveReceiptReviewDraft.ConfirmationCheck.Ready
+            assertEquals(listOf("MILK"), ready.confirmation.stock.map(InventoryItem::name))
+            assertEquals(today, ready.confirmation.history?.date)
+            assertEquals(future.toString(), draft.purchaseDate.backend?.selected?.canonical)
         }
     }
 

@@ -1423,18 +1423,21 @@ class MainActivity : ComponentActivity() {
         content.addView(space(8))
 
         val selected = backend.selected
-        val offer = field.offer(
-            LiveReceiptReviewDraft.CandidateSource.SELECTED_PRE_REVIEW, selected.id, state.currentLocalDate(),
-        )
-        val value = offer?.value?.let {
-            if (backend.role == ReceiptFieldRole.PURCHASE_DATE) PurchaseDateInput.display(it) else it
-        }
+        val suggestion = field.suggestion(state.currentLocalDate())
+        val offer = suggestion.offer
         content.addView(ui.card(R.color.pantry_surface) {
             setPadding(dp(12), dp(12), dp(12), dp(12))
             addView(TextView(context, null, 0, R.style.TextAppearance_PantryProof_Label).apply {
                 text = getString(R.string.live_review_suggested_value)
             })
-            addView(bodyText(value ?: getString(R.string.live_review_suggestion_not_found)))
+            addView(bodyText(suggestion.text ?: getString(R.string.live_review_suggestion_not_found)))
+            suggestion.problem?.let { problem ->
+                val message = when (problem) {
+                    LiveReceiptReviewDraft.SuggestionProblem.FUTURE_DATE -> getString(R.string.purchase_date_future)
+                    LiveReceiptReviewDraft.SuggestionProblem.INVALID -> liveReviewFieldError(backend.role)
+                }
+                addView(bodyText(message).apply { setTextColor(ui.color(R.color.pantry_error)) })
+            }
         })
         fieldReceiptViewer(draft, selected.tokenIds)?.let { viewReceipt ->
             content.addView(space(8))
@@ -1442,7 +1445,7 @@ class MainActivity : ComponentActivity() {
                 action = viewReceipt))
         }
         content.addView(space(8))
-        if (value != null && offer != null) {
+        if (offer != null && offer.value != null) {
             val accept = action(R.string.live_review_accept, PantryActionStyle.PRIMARY) {
                 if (field.accept(offer, state.currentLocalDate())) preserveReviewScroll()
             }
@@ -1451,7 +1454,8 @@ class MainActivity : ComponentActivity() {
             }
             content.addView(reviewActionPair(accept, edit))
         } else {
-            content.addView(action(R.string.live_review_enter_value, PantryActionStyle.PRIMARY) {
+            val editLabel = if (suggestion.text == null) R.string.live_review_enter_value else R.string.live_review_edit
+            content.addView(action(editLabel, PantryActionStyle.PRIMARY) {
                 editLiveReviewField(field)
             })
             if (backend.role == ReceiptFieldRole.UNIT_PRICE) {
@@ -1540,7 +1544,7 @@ class MainActivity : ComponentActivity() {
         val isDate = role == ReceiptFieldRole.PURCHASE_DATE
         val isUnitPrice = role == ReceiptFieldRole.UNIT_PRICE
         val isMoney = isUnitPrice || role == ReceiptFieldRole.RECEIPT_TOTAL || role == ReceiptFieldRole.LINE_TOTAL
-        val value = field.displayed ?: field.backend?.selected?.canonical.orEmpty()
+        val value = field.displayed ?: field.backend?.selected?.let { it.canonical ?: it.raw }.orEmpty()
         val binding = reviewField(
             if (isDate) "purchaseDate" else "",
             label,

@@ -41,6 +41,8 @@ internal class LiveReceiptReviewDraft private constructor(
     enum class CandidateSource { SELECTED_PRE_REVIEW, ORIGINAL_B2_C0, ALTERNATIVE }
     data class Offer(val fieldId: String, val source: CandidateSource, val id: String, val value: String?, val absence: String?)
     data class BulkOffer(val revision: List<Any?>, val offers: List<Offer>)
+    enum class SuggestionProblem { INVALID, FUTURE_DATE }
+    data class Suggestion(val text: String?, val offer: Offer?, val problem: SuggestionProblem?)
 
     class Field(val original: PresentedField, val backend: ReviewField?, val role: ReceiptFieldRole) {
         val initialValue = original.value.orEmpty()
@@ -76,6 +78,23 @@ internal class LiveReceiptReviewDraft private constructor(
             }
             if (absence == null && !valid(review.role, choice.canonical, today)) return null
             return Offer(review.id, source, id, choice.canonical, absence)
+        }
+
+        fun suggestion(today: LocalDate): Suggestion {
+            val selected = requireNotNull(backend).selected
+            val offer = offer(CandidateSource.SELECTED_PRE_REVIEW, selected.id, today)
+            val extracted = selected.canonical?.takeIf(String::isNotBlank)
+                ?: selected.raw?.takeIf(String::isNotBlank)
+            val text = extracted?.let {
+                if (role == ReceiptFieldRole.PURCHASE_DATE) PurchaseDateInput.display(it) else it
+            }
+            val problem = when {
+                extracted == null || offer != null -> null
+                role == ReceiptFieldRole.PURCHASE_DATE &&
+                    ReceiptValidator.parsePurchaseDate(extracted)?.isAfter(today) == true -> SuggestionProblem.FUTURE_DATE
+                else -> SuggestionProblem.INVALID
+            }
+            return Suggestion(text, offer, problem)
         }
 
         fun accept(offer: Offer, today: LocalDate): Boolean {

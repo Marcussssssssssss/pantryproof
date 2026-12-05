@@ -1,6 +1,11 @@
 package com.pantryproof.prototype.ui
 
+import com.pantryproof.prototype.contract.review.CandidateValue
+import com.pantryproof.prototype.contract.review.ReceiptReviewV1Decoder
+import com.pantryproof.prototype.contract.review.loadReviewFixture
 import com.pantryproof.prototype.contract.v1.PresentationConsumerMode
+import com.pantryproof.prototype.contract.v1.ReceiptFieldRole
+import com.pantryproof.prototype.contract.v1.ReceiptPresentationResult
 import com.pantryproof.prototype.contract.v1.PresentationSourceType
 import com.pantryproof.prototype.data.InventoryItem
 import com.pantryproof.prototype.data.InventoryUnit
@@ -26,6 +31,69 @@ class LiveReceiptReviewTest {
     private val originalStock = InventoryItem(
         "${ManualInventoryStore.ROW_PREFIX}existing", "Oats", 3, ManualInventoryStore.ROW_STATE,
     )
+
+    @Test
+    fun validDateSuggestionDisplaysFormattedValueAndCanBeAccepted() {
+        val today = LocalDate.of(2026, 10, 14)
+        val field = evidenceDate()
+        val suggestion = field.suggestion(today)
+        assertEquals("13-10-2026", suggestion.text)
+        assertNull(suggestion.problem)
+        assertTrue(field.accept(requireNotNull(suggestion.offer), today))
+        assertEquals(LiveReceiptReviewDraft.CandidateSource.SELECTED_PRE_REVIEW.name, field.audit(today).source)
+    }
+
+    @Test
+    fun missingDateSuggestionHasNoValueOrInvalidWarning() {
+        val field = evidenceDate { copy(status = "MISSING", raw = null, canonical = null) }
+        val suggestion = field.suggestion(LocalDate.of(2026, 10, 14))
+        assertNull(suggestion.text)
+        assertNull(suggestion.offer)
+        assertNull(suggestion.problem)
+    }
+
+    @Test
+    fun invalidExtractedDateDisplaysRawEvidenceWithoutAnOffer() {
+        val field = evidenceDate { copy(raw = "31-02-2026", canonical = null) }
+        val suggestion = field.suggestion(LocalDate.of(2026, 10, 14))
+        assertEquals("31-02-2026", suggestion.text)
+        assertNull(suggestion.offer)
+        assertEquals(LiveReceiptReviewDraft.SuggestionProblem.INVALID, suggestion.problem)
+    }
+
+    @Test
+    fun futureDateDisplaysEvidenceButCannotBeAcceptedEvenWithAnEarlierOffer() {
+        val field = evidenceDate()
+        val earlierOffer = requireNotNull(field.suggestion(LocalDate.of(2026, 10, 13)).offer)
+        val today = LocalDate.of(2026, 10, 12)
+        val suggestion = field.suggestion(today)
+        assertEquals("13-10-2026", suggestion.text)
+        assertNull(suggestion.offer)
+        assertEquals(LiveReceiptReviewDraft.SuggestionProblem.FUTURE_DATE, suggestion.problem)
+        assertFalse(field.accept(earlierOffer, today))
+    }
+
+    @Test
+    fun editingInvalidDateSavesValidUserValueAndKeepsExtractedEvidence() {
+        val today = LocalDate.of(2026, 10, 14)
+        val field = evidenceDate { copy(raw = "31-02-2026", canonical = null) }
+        assertFalse(field.edit("2026-02-31", today))
+        val corrected = requireNotNull(PurchaseDateInput.parse("28-02-2026"))
+        assertTrue(field.edit(corrected.toString(), today))
+        assertEquals("2026-02-28", field.eligible(today))
+        assertEquals("USER", field.audit(today).source)
+        assertEquals("31-02-2026", field.suggestion(today).text)
+        assertEquals(LiveReceiptReviewDraft.SuggestionProblem.INVALID, field.suggestion(today).problem)
+    }
+
+    private fun evidenceDate(change: CandidateValue.() -> CandidateValue = { this }): LiveReceiptReviewDraft.Field {
+        val fixture = loadReviewFixture("fixtures/01-policy-verified-correction.json")
+        val decoded = ReceiptReviewV1Decoder.decode(fixture.body, fixture.context) as ReceiptPresentationResult.Accepted
+        val backend = requireNotNull(decoded.value.review).fields.single { it.role == ReceiptFieldRole.PURCHASE_DATE }
+        return LiveReceiptReviewDraft.Field(
+            draft().purchaseDate.original, backend.copy(selected = backend.selected.change()), backend.role,
+        )
+    }
 
     @Test
     fun futureOrEditedPurchaseDateCannotUseAnEarlierLiveConfirmation() {
