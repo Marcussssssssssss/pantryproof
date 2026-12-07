@@ -1,0 +1,235 @@
+{
+  "schema": "pantryproof-final-extraction-freeze-v1",
+  "release_date": "2026-12-07",
+  "authority": "Owner-authorized research release",
+  "partition_policy": {
+    "eligible_receipts": {
+      "TRAINING": 86,
+      "VALIDATION": 29,
+      "HELD_OUT_TEST": 28
+    },
+    "unit": "frozen transaction group",
+    "same_common_accepted_source_for_each_method": true,
+    "all_eligible_failures_included": true,
+    "predictions_frozen_before_held_out_gold_scoring": true,
+    "held_out_reselection": false
+  },
+  "baseline": {
+    "configuration": "F",
+    "commit": "780c9a457bfa723f13700b45ef5824748cbefd7d",
+    "corrections": [
+      "BC01",
+      "BC02",
+      "BC03",
+      "BC04",
+      "BC05_REFINED",
+      "BC06"
+    ],
+    "be01": false,
+    "options": {
+      "recover_financial_boundaries": true,
+      "recover_description_boundaries": true,
+      "recover_operand_boundaries": true,
+      "refine_operands": true,
+      "enhance_date_grammar": true
+    },
+    "b3_transform": "apply_b3 on the configuration F B2 result",
+    "training_packet_sha256": "01068242064ba9dfe6554225853ea527aa54c39adb39639813b0ba6b97af1e64",
+    "training_order_sha256": "ac5794cf271b5d02adc1c482d723b531f02b7cb6dcebeecbb19e80093605ed5a",
+    "training_binding_owner_authorized": true,
+    "training_binding_independently_attested": false,
+    "training_binding_sha256": "99dc416bf5509d1d58ebc8ef6c794bc694e81f4e4ff8a39527e47e4fbafbc102",
+    "full_train_and_saved_validation_results_sha256": "69049ce78a54bab49bc47325d3736426ea7c2cb3a9ea78d865c54393f30766f1"
+  },
+  "proposed_v3": {
+    "configuration": "V3-I05",
+    "commit": "3c84304f9e4e6f71663943335f11ebe577b3f25c",
+    "donor": "frozen reconstruction baseline",
+    "extract_flags": {
+      "recover_description_first": true,
+      "recover_price_before_description": true,
+      "recover_marked_details": true,
+      "recover_fmh_details": true,
+      "refine_settlement_boundaries": true,
+      "recover_description_spans": true,
+      "recover_header_candidates": true,
+      "use_corrected_donor": false
+    },
+    "explicit_baseline_override": false,
+    "price_features": "normal",
+    "model_sha256": "276101ad166c61078b2002a755f827379821cf89cea659885dd14fccee645daf",
+    "retailer_resources_sha256": "3d623725f98e0f18eea06e17f9077d3206d3b84a862799b6bfd9e5976e8d7f49",
+    "model_calibration": {
+      "intercept": 0.17249872423908838,
+      "low": -0.6811930707341958,
+      "scale": 2.955943865815015,
+      "slope": 2.0068768279801703
+    },
+    "confidence_threshold": 0.8,
+    "i08_recalibration": false,
+    "review_policy": "OCR failure remains FAILED. Insufficient OCR evidence yields FALLBACK_NO_UPDATE. Auto resolution requires at least one purchased row and all populated eligible header and item fields. Other structured receipts require review.",
+    "saved_validation": {
+      "tp": 311,
+      "fp": 50,
+      "fn": 48,
+      "micro_f1": "0.86388889",
+      "paired_item_rows": 73,
+      "missing_item_rows": 5,
+      "spurious_item_rows": 12,
+      "review_required": 28,
+      "failed": 1,
+      "auto_resolved": 0
+    },
+    "saved_validation_score_artifact_sha256": "9939671c5f13546f38aa66c8c62ffecb0ed7a37284fd0ec793b7e2e4e7a2014b",
+    "saved_validation_prediction_sha256": "5ff6b70791b731b1e003817df6838bddab8238b48e1aa44e6d6c7709656b98c0"
+  },
+  "common_ocr": {
+    "TRAINING": {
+      "receipts": 86,
+      "sha256": "575d396cd24e10c8c70b8e187b9e0229d242634f3dc9383c6efa84bcdc063190"
+    },
+    "VALIDATION": {
+      "receipts": 29,
+      "sha256": "fc486690fc8a570fcc53b452ac1ad39b7f0b680beac818b9875ba8bba8c1447c"
+    },
+    "HELD_OUT_TEST": {
+      "receipts": 28,
+      "acquisition_attempts_per_receipt": 1,
+      "transport": "local CPU only",
+      "preprocessing": "median-stretch-bgr8-v1",
+      "provider": "PaddleOCR 3.7.0 and PaddleX 3.7.2 on PaddlePaddle 3.3.1",
+      "ocr_python": "3.13.17",
+      "configuration_sha256": "32b833e0484237a62d1b400e717179eaa2e8c26b2148d10aadaa25450721f431",
+      "models": {
+        "detector": {
+          "name": "PP-OCRv6_medium_det",
+          "files": [
+            {
+              "name": "inference.json",
+              "length": 312150,
+              "sha256": "0f1a7ec35da36173529c7a60238b7f7919e3831929c3f700ad90ad4896adecd5"
+            },
+            {
+              "name": "inference.pdiparams",
+              "length": 61960476,
+              "sha256": "85218d2e3d98f5a21c58b4220627be923a97aee5db3cc71f39536ab31ac53960"
+            },
+            {
+              "name": "inference.yml",
+              "length": 886,
+              "sha256": "7298d5ead546584af2504d03355f881ac7a7bc0eb1e282d3e159277c1d0af871"
+            }
+          ]
+        },
+        "recognizer": {
+          "name": "PP-OCRv6_medium_rec",
+          "files": [
+            {
+              "name": "inference.json",
+              "length": 221814,
+              "sha256": "0b2e25e990bd072f1bf77d59d67d508bce6c4bd44af6624e0fb27d6da2cd00e8"
+            },
+            {
+              "name": "inference.pdiparams",
+              "length": 76465087,
+              "sha256": "1b01c79a914587933f615569e75de54f2e638ebb5d3f3b3c1b38c24ede8c7319"
+            },
+            {
+              "name": "inference.yml",
+              "length": 150580,
+              "sha256": "991b700facf5b50a7de193468207d5f4255b538dde0d312ae3b7c7a9b6873129"
+            }
+          ]
+        }
+      },
+      "packages": {
+        "numpy": "2.3.5",
+        "opencv-contrib-python": "4.10.0.84",
+        "paddleocr": "3.7.0",
+        "paddlepaddle": "3.3.1",
+        "paddlex": "3.7.2",
+        "Pillow": "12.3.0",
+        "PyYAML": "6.0.2",
+        "Shapely": "2.2.0"
+      },
+      "device": "cpu",
+      "cpu_threads": 2,
+      "enable_mkldnn": false,
+      "doc_orientation": false,
+      "doc_unwarping": false,
+      "textline_orientation": false,
+      "return_word_box": false,
+      "ctc_blank_adapter": "experimental and excluded from the primary comparison",
+      "result_validation": "strict recognition_payload and validate_ocr_texts_v0",
+      "ocr_manifest_binding": "requires the frozen scoped image roster and automatic local source integrity checks"
+    }
+  },
+  "evaluation": {
+    "python": "3.14.4",
+    "unicode": "16.0.0",
+    "host_architecture": "Windows AMD64",
+    "matcher_semantic_sha256": "943135ae6fd1099b14fa5ca9667e0b9a194d25eb9c0305414005fe57e0541ce7",
+    "matcher_distance_threshold": "3/5",
+    "comparison_rules": {
+      "cier_rubric_reference": "Moderated FYP1 Table 3.10",
+      "date_order": "DAY_FIRST",
+      "matcher_approval_reference": "MC-RESEARCH03-STUDY-SETTINGS-20261201-01",
+      "normalization_approval_reference": "MC-RESEARCH03-STUDY-SETTINGS-20261201-01",
+      "normalization_version": "normalization-v0"
+    },
+    "comparison_rules_sha256": "ec03cabd604fdfcc6875eb42d93a45e01e8b14fcc74f6d666ec8f6036d40fac3",
+    "gold_sha256": {
+      "TRAINING": "a5e41b7ac3cd1b70430189e11213b06b3636400e8e03ad31fe4253a980027ae8",
+      "VALIDATION": "f7d5c5a5d1da74a8cbf96e7435bbf0b25209731607e91ec16d95f84af816476a"
+    },
+    "held_out_gold_binding": "requires the original released evaluator-compatible references for the frozen cohort",
+    "evaluator_module_sha256": {
+      "research_alignment_v1.py": "1a0a958ad95472f61ab3b8de28d8466697328a173c43d14b058112ef57f9813f",
+      "research_comparison_v1.py": "24bc218bc29c75069c2ec709881f7d2c47cbc00bc3778917fde662388483625f",
+      "research_metrics_v0.py": "a3f091844c85dea33130264471b24cf54a01521458755853b7eac119b4cc113c"
+    },
+    "scoring_driver_sha256": "33fd6811992d34ab2244f1f3735884b7a84476b0756165423acade31dc13447e",
+    "training_replay_driver_sha256": "45f25d268395357cd5ede2bf02cd13e1854d8da4f260801b1604b145d5315242",
+    "secondary_held_out_price_ablation": {
+      "if_feasible": true,
+      "mask": {
+        "price_available": 0.0,
+        "price_plausibility": 0.0
+      },
+      "fixed": "same candidate slate and order, fitted parameters, non-price features, arithmetic and review rules"
+    }
+  },
+  "adapter_investigation": {
+    "production_and_primary_ocr_change": false,
+    "candidate_source": "pipeline/paddleocr_ctc_regions.py",
+    "candidate_source_sha256": "8ad734030351e12d8e4bcac823ff0d785c2998c12273e5c612c787d48310f6ab",
+    "corrective_c12_status": "canonical text validation passed; offline execution guard refused admissible output",
+    "corrective_c12_receipts_scored": 0
+  },
+  "runtime_sources_sha256": {
+    "pipeline/proposed/row_repair_candidates.py": "ba27ec92eaff3014125c483e9ce6820f61c8eecf7a9c2f804cc06728da93cbd3",
+    "pipeline/proposed/row_repair_dates.py": "4d91305768795363f8fc10d61ddcd64402c5192dff4bc92ce0f228f2c85d23f8",
+    "pipeline/proposed/row_repair_description_first.py": "b76ebddf8861239d1404813f63dd42e82678be365ecdd90a50f94315fd6761cb",
+    "pipeline/proposed/row_repair_description_recovery.py": "00fd6ef93302f5e1bb39dc50491a2d6b20226957536a1130d1d8bd093537b3b4",
+    "pipeline/proposed/row_repair_fmh.py": "cabc94a892577f554667638281e2b1c49d1c26ee234d3b4ef870c3c357652e47",
+    "pipeline/proposed/row_repair_header_recovery.py": "2135729ca6a8dd4e5ff8fdc81ea5ef5b454774230d8e9433a5075a8c7fa323e6",
+    "pipeline/proposed/row_repair_hero_tiptop.py": "9c42682e5351e855bf7a809bd138e7085cb73188c1d2eb57613e57668457855b",
+    "pipeline/proposed/row_repair_marked_detail.py": "9429879652840a36f3434809df8ebd2849877b0c2599037d97f75792450f0035",
+    "pipeline/proposed/row_repair_pipeline.py": "9fec098111905fa6a229ed9a31d502d89a1b681c6b54e6ccc8c9134258b9485c",
+    "pipeline/proposed/row_repair_price_first.py": "2eb8014c9dc40bd11adb98cd679fc93abb0aa43e5fb311ab0ca5a9f47c71ed8b",
+    "pipeline/proposed/row_repair_runtime.py": "080c45c60d1b348f14ad3a70358da38b9cf1bf53bf0cfb67f1562e121166e4f3",
+    "pipeline/proposed/row_repair_settlement.py": "71fbce495b723c3303f1112366f1252d6fc585049135395aa4976b2a5b284ab1",
+    "pipeline/proposed/row_repair_support.py": "a90a9a99b473da257ec510412f7e60770521fe0d4364a4550bba5bc5814dcfe6",
+    "pipeline/baseline_b1.py": "299a17a3e7ba1c445292f0fe8056f4dad8ff9641830cbc3516c8bd7c825f5d69",
+    "pipeline/baseline_b3.py": "5fdc4380250be52288e816326fe57134a66d054f7c1b4f3f66cf7bf00b9adf74",
+    "pipeline/layout_b2.py": "8da159323c55a01d3d1c6fee0d9d2a5b9c8c1063da06ed90b9c2e218ca24aa2b",
+    "pipeline/baseline_date_span.py": "1899fd2af189aa73d6a735b4e03935b68ba0860e2fdc406f9f7d72dae56dd848",
+    "pipeline/baseline_item_boundaries.py": "e73496d8a94116b3d1755ffc978154b668ce60ae5ad727201fc48e04f8865bd1",
+    "pipeline/contracts.py": "8f4144c80ab363e208bfd38a4c16bea4307f64aa65fde1592528bb04857dafd6",
+    "pipeline/ocr_adapter.py": "06ed30c1d1ba5e3bfa0409743d67b9c1a2a3ee88d0d13ab0c5efb645faf355d1",
+    "pipeline/backend_local_image_receipt_v0.py": "f71dba79ea9e38c0db3b465b3a7ab24ff3dbda3306f4d5c9bb818fc4616fb055",
+    "pipeline/gate_c_live_source_gate_v0.py": "865a0d6ba72b8e4e5153d8a058bef34ded7d7e92ad149049ef917b3384ec9140",
+    "pipeline/subprocess_ocr_provider.py": "4ff8787f13db6e45f3dbd18eff56a107b4e45b0401dfb9266dc5039a9c681d02",
+    "scripts/check_row_repair_validation_parity.py": "ffe401d547202916184da0af17da20b25e8548778bc1bcd07e11676f79fbbb76"
+  }
+}
