@@ -22,8 +22,10 @@ val standaloneApplication = ".ondevice.OnDevicePantryProofApplication"
 val repositoryRoot = rootProject.file("../..")
 val onDeviceModelAssets = providers.gradleProperty("pantryProofModelAssets")
     .map { repositoryRoot.resolve(it) }
-    .orElse(repositoryRoot.resolve("local_workspace/tmp/on-device/assets"))
-val rowRepairRuntime = repositoryRoot.resolve("local_workspace/row-repair-runtime")
+    .orElse(repositoryRoot.resolve("artifacts/on-device"))
+val rowRepairRuntime = providers.gradleProperty("pantryProofRuntimeAssets").orNull
+    ?.let { repositoryRoot.resolve(it) }
+    ?: repositoryRoot.resolve("artifacts/row-repair-runtime")
 val rowRepairFiles = listOf("row_repair_model.json", "retailer_resources.json")
 val verifyRowRepairRuntime = tasks.register("verifyRowRepairRuntime") {
     inputs.files(rowRepairFiles.map(rowRepairRuntime::resolve))

@@ -8,6 +8,8 @@ import sys
 
 
 ROOT = Path(__file__).resolve().parents[1]
+ARTIFACTS = ROOT / "artifacts"
+DEFAULT_OUTPUT = ARTIFACTS / "row-repair-runtime"
 sys.path.insert(0, str(ROOT))
 from pipeline.proposed.row_repair_runtime import MODEL_SHA256, RESOURCES_SHA256
 
@@ -37,7 +39,11 @@ def install(path: Path, raw: bytes) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("release", type=Path, help="Private evaluated row-reconstruction release directory.")
+    parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT, help="Fitted asset directory under artifacts/.")
     args = parser.parse_args()
+    directory = args.output.resolve()
+    if not directory.is_relative_to(ARTIFACTS.resolve()):
+        parser.error("Fitted assets must stay inside artifacts/")
     source = args.release
     original = json.loads(verified(source / "frozen_model_configuration.json", FROZEN_MODEL_SHA256))
     resources = verified(source / "retailer_resources.json", RESOURCES_SHA256)
@@ -46,11 +52,10 @@ def main() -> None:
     if sha256(raw_model).hexdigest() != MODEL_SHA256:
         raise ValueError("The local inference model could not be derived without changing its values.")
 
-    directory = ROOT / "local_workspace/row-repair-runtime"
     directory.mkdir(parents=True, exist_ok=True)
     install(directory / "row_repair_model.json", raw_model)
     install(directory / "retailer_resources.json", resources)
-    print(f"Verified private inference assets in {directory.relative_to(ROOT)}.")
+    print(f"Verified private inference assets in {directory}.")
 
 
 if __name__ == "__main__":

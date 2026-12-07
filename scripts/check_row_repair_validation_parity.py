@@ -103,6 +103,8 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--ocr", type=Path, required=True, help="Frozen common VALIDATION OCR input.")
     parser.add_argument("--predictions", type=Path, required=True, help="Frozen row-reconstruction VALIDATION predictions.")
+    parser.add_argument("--runtime-assets", type=Path, default=ROOT / "artifacts/row-repair-runtime",
+                        help="Directory containing the provisioned fitted profile and retailer resources.")
     args = parser.parse_args()
 
     ocr = read_validation_file(args.ocr, OCR_SHA256)
@@ -110,7 +112,7 @@ def main() -> None:
     expected = {record["receipt_id"]: record for record in predictions["records"]}
     if predictions["partition"] != "VALIDATION" or len(ocr) != 29 or set(ocr) != set(expected):
         raise ValueError("The comparison cohort differs from the released validation cohort.")
-    assets = ROOT / "local_workspace/row-repair-runtime"
+    assets = args.runtime_assets
     runtime = RowRepairRuntime.from_files(assets / "row_repair_model.json", assets / "retailer_resources.json")
     decisions = Counter()
     checked = 0

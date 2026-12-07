@@ -13,6 +13,8 @@ Set-Location .\mobile\android
 .\gradlew.bat :app:assembleRelease
 ```
 
+The default fitted profile directory is `artifacts/row-repair-runtime/`. The default OCR model and dictionary directory is `artifacts/on-device/ocr/`, with OCR provenance files under `artifacts/on-device/ocr-provenance/`. Both provisioners accept `--output` for another destination under `artifacts/`. When building with alternate paths, use `-PpantryProofRuntimeAssets=<profile directory>` for the fitted profile and `-PpantryProofModelAssets=<parent of ocr>` for the OCR assets. An explicit OCR output used by Gradle should end in `ocr/`.
+
 Sign `app/build/outputs/apk/release/app-release-unsigned.apk` with the authorised app signing configuration before installation. It uses the normal package `com.pantryproof.prototype`. For an isolated stand-alone test package, `:app:assembleOnDevice` generates `app-onDevice.apk` with the local debug signing key and its own Inventory and Receipt History.
 
 In Android Studio, open `mobile/android` in this checkout and sync Gradle. The **debug** build of `:app` uses the normal package ID and your debug signing key. Android can update an existing installation in place when the signing certificates match. Use the **onDevice** variant when testing alongside an existing signed release.

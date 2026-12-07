@@ -120,7 +120,7 @@ try {
     Write-Host 'Leave this window open. Press Ctrl+C to stop the companion.'
     Push-Location -LiteralPath $projectRoot
     $locationPushed = $true
-    $scratch = Join-Path $projectRoot 'local_workspace\tmp\companion'
+    $scratch = Join-Path $projectRoot 'artifacts\tmp\companion'
     $null = New-Item -ItemType Directory -Path $scratch -Force
     $env:TEMP = $scratch
     $env:TMP = $scratch

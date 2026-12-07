@@ -1,4 +1,4 @@
-"""Provision digest-pinned PP-OCRv6 Android assets under local_workspace."""
+"""Provision digest-pinned PP-OCRv6 Android assets under artifacts/."""
 
 import argparse
 from hashlib import file_digest, sha256
@@ -12,8 +12,8 @@ import yaml
 
 
 ROOT = Path(__file__).resolve().parents[1]
-LOCAL_WORKSPACE = ROOT / "local_workspace"
-DEFAULT_OUTPUT = LOCAL_WORKSPACE / "tmp/on-device/assets/ocr"
+ARTIFACTS = ROOT / "artifacts"
+DEFAULT_OUTPUT = ARTIFACTS / "on-device/ocr"
 MANIFEST_PATH = ROOT / "config/on_device_ocr_models_v1.json"
 BLOCK_SIZE = 4 * 1024 * 1024
 
@@ -111,12 +111,12 @@ def provision(output: Path, copies: Path | None) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT)
+    parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT, help="OCR asset directory under artifacts/.")
     parser.add_argument("--copies", type=Path, help="Optional local copies of the publisher files")
     args = parser.parse_args()
     output = args.output.resolve()
-    if not output.is_relative_to(LOCAL_WORKSPACE.resolve()):
-        parser.error("OCR assets must stay inside local_workspace")
+    if not output.is_relative_to(ARTIFACTS.resolve()):
+        parser.error("OCR assets must stay inside artifacts/")
     provision(output, args.copies)
 
 

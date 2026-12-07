@@ -23,11 +23,15 @@ python -m scripts.provision_row_repair_runtime '<authorized private release fold
 python -m scripts.prepare_on_device_ocr
 ```
 
-The provisioning command validates the source artifacts and derives the runtime model at `local_workspace/row-repair-runtime/row_repair_model.json` with SHA-256 `276101ad166c61078b2002a755f827379821cf89cea659885dd14fccee645daf`. It keeps the original retailer-resource bytes. The portable model retains the exact feature order, coefficients, calibration and 0.80 threshold. This separates private training paths and evaluation material from runtime provisioning. The resulting APK includes provisioned resource bytes. Share it within the scope of those assets.
+The provisioning command validates the source artifacts and derives the runtime model at `artifacts/row-repair-runtime/row_repair_model.json` with SHA-256 `276101ad166c61078b2002a755f827379821cf89cea659885dd14fccee645daf`. It keeps the original retailer-resource bytes. The portable model retains the exact feature order, coefficients, calibration and 0.80 threshold. The resulting APK includes provisioned resource bytes. Share it within the scope of those assets.
+
+The Windows companion and validation parity checker both default to `artifacts/row-repair-runtime/`. Both accept `--runtime-assets <directory>`. To provision an alternate directory under `artifacts/`, pass `--output <directory>` to the provisioner. Android's fitted profile and OCR asset directories are documented in the standalone build instructions.
 
 Use the [standalone build instructions](../mobile/android/ON_DEVICE.md) for normal release and the separately packaged test build. The optional companion continues to need its installed, pinned Windows OCR environment.
 
 ## Validation boundary
+
+The retained checkpoint replay is stored under `artifacts/checkpoint-validation-replay-20261207/`. Its relocation manifest records each original path and SHA-256 while preserving the historical scoring provenance. Store subsequent item-row diagnostics under `artifacts/pipeline-improvement-diagnosis/`.
 
 The latest thesis-stage extraction comparison used 56 fitting receipts, 14 separate calibration receipts, the same 29 validation receipts and cached Windows OCR. Micro-F1 was 0.6403, CER was 0.5970 and WER was 0.6138. Both releases retain the same extraction choices and field eligibility on those cached inputs. The portable replay matched all field values, row order and source evidence on the 29 receipts. On the receipt with B2 header recovery, two probabilities differ from the saved research replay because there is one more donor candidate per header. Neither crosses the policy threshold.
 

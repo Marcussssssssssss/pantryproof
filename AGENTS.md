@@ -2,11 +2,11 @@
 
 1\. Never create backup folders, handoff clones, or scratch directories outside `D:\\Heng\\FYP2\\pantryproof`.
 
-2\. Put all new research outputs, `--out` targets, and temporary files inside `local\_workspace/`.
+2\. Put new research outputs, `--out` targets, and project-managed temporary files inside the Git-ignored `artifacts/` directory. Put item-row diagnosis outputs under `artifacts/pipeline-improvement-diagnosis/`.
 
 3\. Use Git branches inside this repo for experiments instead of copying the folder.
 
-4\. Never commit files inside `local\_workspace/` or raw receipt images.
+4\. Never commit private research evidence, fitted assets, generated outputs under `artifacts/`, or raw receipt images.
 
 ## Development synchronization
 

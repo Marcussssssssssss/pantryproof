@@ -124,7 +124,7 @@ def main(argv=None):
     parser.add_argument("--wifi-identity", type=Path)
     parser.add_argument("--show-wifi-pairing", action="store_true")
     parser.add_argument("--runtime-assets", type=Path,
-                        default=_ROOT / "local_workspace/row-repair-runtime")
+                        default=_ROOT / "artifacts/row-repair-runtime")
     args = parser.parse_args(argv)
     if bool(args.wifi_address) != bool(args.wifi_identity):
         parser.error("Wi-Fi requires an address and a TLS identity path.")
