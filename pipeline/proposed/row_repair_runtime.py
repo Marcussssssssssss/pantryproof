@@ -162,14 +162,29 @@ class RowRepairRuntime:
         baseline: layout_b2.B2ExtractionResult | None = None,
         recover_description_first: bool = True,
         recover_price_before_description: bool = False,
+        use_corrected_donor: bool = False,
     ) -> RowRepairResult:
+        """Extract with the frozen donor, unless configuration F is explicitly selected."""
+        if baseline is not None and use_corrected_donor:
+            raise ValueError("Specify either an explicit B2 baseline or the corrected donor.")
         if source.processing_status is SourceProcessingStatus.OCR_FAILED:
             return RowRepairResult(dict.fromkeys(candidates.HEADERS), (), "", "EXECUTION_FAILED", "FAILED")
         if source.gate_result.decision is SourceEvidenceDecision.INSUFFICIENT:
             return RowRepairResult(
                 dict.fromkeys(candidates.HEADERS), (), "", "FALLBACK_NO_UPDATE", "FALLBACK_NO_UPDATE",
             )
-        if baseline is None:
+        if use_corrected_donor:
+            baseline = layout_b2.extract_b2_corrected(
+                source,
+                recover_date_spans=True,
+                recover_empty_rows=True,
+                recover_financial_boundaries=True,
+                recover_description_boundaries=True,
+                recover_operand_boundaries=True,
+                refine_operands=True,
+                enhance_date_grammar=True,
+            )
+        elif baseline is None:
             baseline = extract_reconstruction_baseline(source)
         header_options, row_options, profile = row_repair.one_receipt(
             source, _source_maps(source, baseline), self._resources,

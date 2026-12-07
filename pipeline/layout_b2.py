@@ -10,11 +10,20 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 from math import isfinite
 from statistics import median
 
+from pipeline.baseline_date_span import anchored_date_span, is_named_clock_header, looks_like_short_year_date, owned_bc06_date
+from pipeline.baseline_item_boundaries import (
+    financial_row_indices,
+    is_package_only,
+    is_promotion_line,
+    price_times_quantity,
+    product_description_start,
+    standalone_measure,
+)
 from pipeline.contracts import (
     FieldStatus,
     OcrSourceToken,
@@ -143,11 +152,21 @@ _MONTHS = {
 
 
 @dataclass(frozen=True, slots=True)
+class B2RowDiagnostic:
+    """OCR evidence that could not support a purchased row after continuation handling."""
+
+    line_index: int
+    source_token_ids: tuple[str, ...]
+    reason: str
+
+
+@dataclass(frozen=True, slots=True)
 class B2ExtractionResult:
     """Structured B2 output, or the required insufficient-source fallback."""
 
     receipt_output: ReceiptOutput | None
     pre_resolution_disposition: PreResolutionDisposition | None
+    row_diagnostics: tuple[B2RowDiagnostic, ...] = ()
 
     def __post_init__(self) -> None:
         if self.receipt_output is None:
@@ -290,6 +309,20 @@ class _ParsedRow:
 
 
 def extract_b2(source_evidence: ReceiptSourceEvidence) -> B2ExtractionResult:
+    """Run the frozen B2 method used by the existing research and donor paths."""
+    return extract_b2_corrected(source_evidence, recover_date_spans=False, recover_empty_rows=False)
+
+
+def extract_b2_corrected(
+    source_evidence: ReceiptSourceEvidence, *,
+    recover_date_spans: bool = True,
+    recover_empty_rows: bool = True,
+    recover_financial_boundaries: bool = False,
+    recover_description_boundaries: bool = False,
+    recover_operand_boundaries: bool = False,
+    refine_operands: bool = False,
+    enhance_date_grammar: bool = False,
+) -> B2ExtractionResult:
     """Extract a receipt from one already-gated immutable evidence package.
 
     The function deliberately accepts no gate callable or external evidence,
@@ -314,10 +347,21 @@ def extract_b2(source_evidence: ReceiptSourceEvidence) -> B2ExtractionResult:
 
     graph = _build_layout_graph(source_evidence.tokens)
     store_name, store_lines = _store_field(source_evidence.receipt_id, graph)
-    purchase_date, date_lines = _date_field(source_evidence.receipt_id, graph)
+    if recover_date_spans or enhance_date_grammar:
+        purchase_date, date_lines = _date_span_field(
+            source_evidence.receipt_id, graph, enhance_date_grammar=enhance_date_grammar,
+        )
+    else:
+        purchase_date, date_lines = _date_field(source_evidence.receipt_id, graph)
     receipt_total, total_lines = _total_field(source_evidence.receipt_id, graph)
     reserved_lines = store_lines | date_lines | total_lines
-    items = _item_rows(source_evidence.receipt_id, graph, reserved_lines)
+    items, diagnostics = _item_rows(
+        source_evidence.receipt_id, graph, reserved_lines, recover_empty_rows=recover_empty_rows,
+        recover_financial_boundaries=recover_financial_boundaries,
+        recover_description_boundaries=recover_description_boundaries,
+        recover_operand_boundaries=recover_operand_boundaries,
+        refine_operands=refine_operands,
+    )
     extraction_status = _extraction_status(
         store_name, purchase_date, items, receipt_total
     )
@@ -332,7 +376,7 @@ def extract_b2(source_evidence: ReceiptSourceEvidence) -> B2ExtractionResult:
         extraction_status=extraction_status,
         extractor_version=EXTRACTOR_VERSION,
     )
-    return B2ExtractionResult(output, None)
+    return B2ExtractionResult(output, None, diagnostics)
 
 
 def _build_layout_graph(tokens: tuple[OcrSourceToken, ...]) -> _LayoutGraph:
@@ -775,38 +819,95 @@ def _date_value_field(
     )
 
 
+def _date_span_field(
+    receipt_id: str, graph: _LayoutGraph, *, enhance_date_grammar: bool = False,
+) -> tuple[StructuredField, frozenset[int]]:
+    def in_date_zone(line: _VisualLine) -> bool:
+        return not line.ambiguous and line.normalized_center_y <= DATE_ZONE_MAX_NORMALIZED_Y + NUMERIC_TIE_EPSILON
+
+    anchored = []
+    standalone = []
+    for line in graph.lines:
+        if enhance_date_grammar and line.normalized_center_y <= DATE_ZONE_MAX_NORMALIZED_Y + NUMERIC_TIE_EPSILON:
+            clock = any(is_named_clock_header(neighbor.text) and not neighbor.ambiguous
+                        for neighbor in graph.lines[max(0, line.index - 1):line.index + 2] if neighbor.index != line.index)
+            expanded = owned_bc06_date(line.text, adjacent_clock=clock)
+            if expanded is not None:
+                anchored.append((line, expanded.span, expanded.interpretations))
+                continue
+        if (match := _DATE_ANCHOR_RE.fullmatch(line.text)) is not None:
+            anchored.append((line, anchored_date_span(match, _has_date_spelling), None))
+        elif in_date_zone(line) and _date_state(line.text) in {"valid", "ambiguous"}:
+            standalone.append((line, (0, len(line.text)), None))
+    candidates = anchored + standalone
+    if not candidates:
+        short_year_lines = tuple(
+            line for line in graph.lines if in_date_zone(line) and looks_like_short_year_date(line.text)
+        )
+        if not short_year_lines:
+            return _date_field(receipt_id, graph)
+        return (
+            _empty_field(_field_id(receipt_id, "purchase-date"), receipt_id, ReceiptFieldName.PURCHASE_DATE,
+                         FieldStatus.UNRESOLVED, "The observed date has an unsupported two-digit year.",
+                         _line_ids(short_year_lines)),
+            frozenset(line.index for line in short_year_lines),
+        )
+
+    observed = []
+    interpretations = []
+    for line, span, expanded in candidates:
+        text = line.text[span[0]:span[1]].strip()
+        dates = _date_interpretations(text) if expanded is None else expanded
+        if expanded is not None and len(dates) == 1:
+            text = next(iter(dates)).isoformat()
+        observed.append((text, line.references_for(span) or line.token_ids))
+        interpretations.append(dates if in_date_zone(line) else set())
+    indices = frozenset(line.index for line, _, _ in candidates)
+    if all(len(dates) == 1 and dates == interpretations[0] for dates in interpretations):
+        text, refs = observed[0]
+        return (
+            _extracted_field(_field_id(receipt_id, "purchase-date"), receipt_id,
+                             ReceiptFieldName.PURCHASE_DATE, text, refs),
+            indices,
+        )
+    return (
+        _empty_field(_field_id(receipt_id, "purchase-date"), receipt_id, ReceiptFieldName.PURCHASE_DATE,
+                     FieldStatus.UNRESOLVED, "The observed date evidence is conflicting, ambiguous or unsupported.",
+                     _unique_strings(ref for _, refs in observed for ref in refs)),
+        indices,
+    )
+
+
+def _has_date_spelling(value: str) -> bool:
+    return bool(_ISO_DATE_RE.fullmatch(value) or _NUMERIC_DATE_RE.fullmatch(value) or _NAMED_DATE_RE.fullmatch(value))
+
+
 def _date_state(value: str) -> str:
+    count = len(_date_interpretations(value))
+    return ("invalid", "valid", "ambiguous")[count]
+
+
+def _date_interpretations(value: str) -> set[date]:
     value = value.strip()
     if _ISO_DATE_RE.fullmatch(value):
-        year, month, day = (int(part) for part in value.split("-"))
-        return "valid" if _valid_date(year, month, day) else "invalid"
-    numeric = _NUMERIC_DATE_RE.fullmatch(value)
-    if numeric is not None:
+        candidates = (tuple(map(int, value.split("-"))),)
+    elif (numeric := _NUMERIC_DATE_RE.fullmatch(value)) is not None:
         first = int(numeric.group("first"))
         second = int(numeric.group("second"))
         year = int(numeric.group("year"))
-        day_first = _valid_date(year, second, first)
-        month_first = _valid_date(year, first, second)
-        if day_first and month_first and first != second:
-            return "ambiguous"
-        return "valid" if day_first or month_first else "invalid"
-    named = _NAMED_DATE_RE.fullmatch(value)
-    if named is not None:
+        candidates = ((year, second, first), (year, first, second))
+    elif (named := _NAMED_DATE_RE.fullmatch(value)) is not None:
         month = _MONTHS[named.group("month")[:3].upper()]
-        return (
-            "valid"
-            if _valid_date(int(named.group("year")), month, int(named.group("day")))
-            else "invalid"
-        )
-    return "invalid"
-
-
-def _valid_date(year: int, month: int, day: int) -> bool:
-    try:
-        date(year, month, day)
-    except ValueError:
-        return False
-    return True
+        candidates = ((int(named.group("year")), month, int(named.group("day"))),)
+    else:
+        return set()
+    dates = set()
+    for year, month, day in candidates:
+        try:
+            dates.add(date(year, month, day))
+        except ValueError:
+            continue
+    return dates
 
 
 def _total_field(
@@ -875,7 +976,17 @@ def _item_rows(
     receipt_id: str,
     graph: _LayoutGraph,
     reserved_lines: frozenset[int],
-) -> tuple[ReceiptItemRow, ...]:
+    *,
+    recover_empty_rows: bool,
+    recover_financial_boundaries: bool = False,
+    recover_description_boundaries: bool = False,
+    recover_operand_boundaries: bool = False,
+    refine_operands: bool = False,
+) -> tuple[tuple[ReceiptItemRow, ...], tuple[B2RowDiagnostic, ...]]:
+    controls = (
+        financial_row_indices(tuple(line.text for line in graph.lines))
+        if recover_financial_boundaries or recover_description_boundaries else frozenset()
+    )
     candidate_lines = tuple(
         line
         for line in graph.lines
@@ -883,6 +994,8 @@ def _item_rows(
         and not line.ambiguous
         and not _is_control_line(line.text)
         and not _is_column_header(line.text)
+        and not (recover_financial_boundaries and line.index in controls)
+        and not (recover_description_boundaries and is_promotion_line(line.text))
     )
     column_lines = tuple(line for line in candidate_lines if _looks_like_item(line))
     model = _column_model(column_lines, graph)
@@ -893,13 +1006,33 @@ def _item_rows(
     parsed = [
         row
         for line in candidate_lines
-        if (row := _parse_item_line(line, model, horizontal_pairs)) is not None
+        if (row := _parse_item_line(line, model, horizontal_pairs,
+                                    recover_operand_boundaries=recover_operand_boundaries)) is not None
     ]
-    parsed = _attach_continuations(parsed, candidate_lines, graph)
+    if recover_operand_boundaries:
+        parsed = [_separate_operand_only_description(row, refine_operands=refine_operands) for row in parsed]
+    if refine_operands:
+        parsed = [_assign_explicit_price_times_quantity(row) for row in parsed]
+    if recover_description_boundaries:
+        parsed = [_separate_item_identifier(row) for row in parsed]
+    continuation_lines = (
+        tuple(line for line in candidate_lines if line.index not in controls)
+        if recover_description_boundaries else candidate_lines
+    )
+    parsed = _attach_continuations(parsed, continuation_lines, graph)
     parsed.sort(key=lambda row: (row.line.center_y, row.line.left, row.line.token_ids))
 
     rows: list[ReceiptItemRow] = []
+    diagnostics: list[B2RowDiagnostic] = []
     for index, row in enumerate(parsed):
+        fields = (row.description, row.quantity, row.unit_price, row.line_total)
+        if recover_empty_rows and all(field.status is not FieldStatus.EXTRACTED for field in fields):
+            diagnostics.append(B2RowDiagnostic(
+                row.line.index,
+                _unique_strings((*row.line.token_ids, *(ref for field in fields for ref in field.source_token_ids))),
+                "Item candidate has no extracted OCR-backed field after continuation handling.",
+            ))
+            continue
         row_id = f"{receipt_id}:b2:row:{index:06d}"
         rows.append(
             ReceiptItemRow(
@@ -922,7 +1055,7 @@ def _item_rows(
                 ),
             )
         )
-    return tuple(rows)
+    return tuple(rows), tuple(diagnostics)
 
 
 def _column_model(
@@ -997,6 +1130,8 @@ def _parse_item_line(
     line: _VisualLine,
     model: _ColumnModel,
     horizontal_pairs: frozenset[frozenset[str]],
+    *,
+    recover_operand_boundaries: bool = False,
 ) -> _ParsedRow | None:
     full = _FULL_ITEM_RE.fullmatch(line.text)
     if full is not None and _valid_description(full.group("description")):
@@ -1102,7 +1237,9 @@ def _parse_item_line(
             " ".join(view.text for view in description_views), _ids(description_views)
         )
         quantity = _quantity_evidence(quantity_views, model)
-        unit_price, line_total = _amount_evidence(amount_views, model)
+        unit_price, line_total = _amount_evidence(
+            amount_views, model, recover_operand_boundaries=recover_operand_boundaries,
+        )
         return _ParsedRow(
             line,
             min(view.left for view in description_views),
@@ -1157,6 +1294,68 @@ def _parse_item_line(
     return None
 
 
+def _separate_item_identifier(row: _ParsedRow) -> _ParsedRow:
+    description = row.description
+    if description.value is None:
+        return row
+    boundary = product_description_start(description.value)
+    if boundary == 0:
+        return row
+    literal = description.value[boundary:]
+    if not _valid_description(literal):
+        return replace(row, description=_unresolved(
+            "The item identifier does not contain a product description.", description.source_token_ids,
+        ))
+    start = row.line.text.find(description.value)
+    if start == -1 or row.line.text.find(description.value, start + 1) != -1:
+        return replace(row, description=_unresolved(
+            "The source span after the printed identifier is ambiguous.", description.source_token_ids,
+        ))
+    refs = row.line.references_for((start + boundary, start + len(description.value)))
+    assert refs
+    return replace(row, description=_extracted(literal, refs), description_left=_reference_left(row.line, refs))
+
+
+def _separate_operand_only_description(row: _ParsedRow, *, refine_operands: bool = False) -> _ParsedRow:
+    description = row.description
+    text = description.value
+    if text is None:
+        return row
+    measure = standalone_measure(text)
+    if measure is None and not is_package_only(text):
+        return row
+    quantity = _unresolved(
+        "A package size does not identify the purchased quantity.", description.source_token_ids,
+    )
+    if measure is not None:
+        start = row.line.text.find(text)
+        if start != -1 and row.line.text.find(text, start + 1) == -1:
+            first, last = measure.span("quantity")
+            refs = row.line.references_for((start + first, start + last))
+            if refs:
+                quantity = _extracted(measure["quantity"], refs)
+                if refine_operands and all(field.status is not FieldStatus.EXTRACTED for field in (row.unit_price, row.line_total)):
+                    quantity = _unresolved(
+                        "An explicit quantity lacks a product description and independently supported monetary operand.", refs,
+                    )
+    return replace(row, quantity=quantity, description=_unresolved(
+        "The observed text is a quantity or package label without a product name.", description.source_token_ids,
+    ))
+
+
+def _assign_explicit_price_times_quantity(row: _ParsedRow) -> _ParsedRow:
+    explicit = price_times_quantity(row.line.text)
+    if explicit is None or row.description.status is not FieldStatus.EXTRACTED:
+        return row
+    # Only run after the existing B2 parser has admitted the line.
+    return replace(
+        row,
+        quantity=_match_evidence(row.line, explicit, "quantity"),
+        unit_price=_match_evidence(row.line, explicit, "unit_price"),
+        line_total=_match_evidence(row.line, explicit, "line_total"),
+    )
+
+
 def _quantity_evidence(
     views: tuple[_TokenView, ...], model: _ColumnModel
 ) -> _FieldEvidence:
@@ -1191,7 +1390,8 @@ def _quantity_evidence(
 
 
 def _amount_evidence(
-    views: tuple[_TokenView, ...], model: _ColumnModel
+    views: tuple[_TokenView, ...], model: _ColumnModel, *,
+    recover_operand_boundaries: bool = False,
 ) -> tuple[_FieldEvidence, _FieldEvidence]:
     references = _ids(views)
     columns = model.amount_columns
@@ -1209,6 +1409,9 @@ def _amount_evidence(
                 _extracted(view.text, (view.token_id,)),
             )
         if len(columns) == 2 and memberships == (0,):
+            if recover_operand_boundaries:
+                amount = _unresolved("An isolated amount has no independent unit-price or line-total evidence.", references)
+                return amount, amount
             return (
                 _extracted(view.text, (view.token_id,)),
                 _missing("No explicit line total was observed on the detected item row."),
@@ -1271,6 +1474,8 @@ def _attach_continuations(
     candidates_by_row: dict[int, list[int]] = {}
     for description_index, line in enumerate(descriptions):
         for row_index, row in enumerate(rows):
+            if row.description.status is not FieldStatus.EXTRACTED:
+                continue
             gap = _line_edge_gap(line, row.line)
             if (
                 abs(line.index - row.line.index) == 1
