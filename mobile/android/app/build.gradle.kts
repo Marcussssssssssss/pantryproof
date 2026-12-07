@@ -17,7 +17,7 @@ abstract class StageReceiptAssets : Sync() {
 }
 
 val buildOnDevice = providers.gradleProperty("pantryProofOnDevice").orNull != "false"
-val standaloneBuildTypes = listOf("debug", "release", "onDevice")
+val standaloneBuildTypes = listOf("debug", "release", "onDevice", "frozenVerification")
 val standaloneApplication = ".ondevice.OnDevicePantryProofApplication"
 val repositoryRoot = rootProject.file("../..")
 val onDeviceModelAssets = providers.gradleProperty("pantryProofModelAssets")
@@ -100,6 +100,7 @@ android {
         versionCode = 1
         versionName = "0.1.0"
         buildConfigField("String", "T09_HOST", "\"10.0.2.2\"")
+        buildConfigField("boolean", "FROZEN_RECEIPT_VERIFICATION", "false")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         testInstrumentationRunnerArguments["clearPackageData"] = "true"
@@ -146,6 +147,12 @@ android {
                 signingConfig = signingConfigs.getByName("debug")
                 ndk.abiFilters += "arm64-v8a"
             }
+            create("frozenVerification") {
+                initWith(getByName("onDevice"))
+                applicationIdSuffix = ".frozenverification"
+                matchingFallbacks += "release"
+                buildConfigField("boolean", "FROZEN_RECEIPT_VERIFICATION", "true")
+            }
         }
 
         // The companion and fixture variants inherit the original debug settings above.
@@ -164,6 +171,9 @@ android {
         testBuildType = "usbFixture"
     } else if (gradle.startParameter.projectProperties["releaseInstrumentation"] == "true") {
         testBuildType = "release"
+    } else if (buildOnDevice && providers.gradleProperty("pantryProofFrozenVerificationInstrumentation").orNull == "true") {
+        testBuildType = "frozenVerification"
+        sourceSets.maybeCreate("androidTestFrozenVerification").java.srcDir("src/androidTestOnDevice/java")
     } else if (buildOnDevice && providers.gradleProperty("pantryProofOnDeviceInstrumentation").orNull == "true") {
         testBuildType = "onDevice"
     }
@@ -182,7 +192,7 @@ android {
     )
     if (buildOnDevice) {
         androidResources.noCompress += "onnx"
-        for (name in listOf("debug", "release")) {
+        for (name in listOf("debug", "release", "frozenVerification")) {
             sourceSets.getByName(name).java.srcDir("src/onDevice/java")
         }
     }

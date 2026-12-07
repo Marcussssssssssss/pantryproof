@@ -12,12 +12,18 @@ public final class EmbeddedReceiptReview implements AutoCloseable {
     private final PyObject runtime;
 
     public EmbeddedReceiptReview(Context context, byte[] profile, byte[] resources, byte[] terminology) {
+        this(context, profile, resources, terminology, false);
+    }
+
+    public EmbeddedReceiptReview(Context context, byte[] profile, byte[] resources, byte[] terminology,
+                                 boolean frozenVerification) {
         synchronized (Python.class) {
             if (!Python.isStarted()) {
                 Python.start(new AndroidPlatform(context.getApplicationContext()));
             }
         }
-        try (PyObject module = Python.getInstance().getModule("pipeline.on_device_receipt");
+        String moduleName = frozenVerification ? "pantryproof_frozen_verification" : "pipeline.on_device_receipt";
+        try (PyObject module = Python.getInstance().getModule(moduleName);
              PyObject runtimeType = module.get("ReceiptReviewRuntime")) {
             runtime = runtimeType.callAttr("from_base64", encode(profile), encode(resources), encode(terminology));
         }

@@ -6,6 +6,7 @@ import android.os.Debug
 import android.os.SystemClock
 import android.util.Log
 import com.pantryproof.embedded.EmbeddedReceiptReview
+import com.pantryproof.prototype.BuildConfig
 import com.pantryproof.prototype.data.OnDeviceReceiptBackend
 import com.pantryproof.prototype.data.OnDeviceReceiptBackendProvider
 import java.security.MessageDigest
@@ -21,6 +22,7 @@ internal class OnDevicePantryProofApplication : Application(), OnDeviceReceiptBa
             readProfile("row_repair_model.json"),
             readProfile("retailer_resources.json"),
             readProfile("receipt_pricecatcher_kl_v1.json"),
+            BuildConfig.FROZEN_RECEIPT_VERIFICATION,
         )
     }
 
@@ -49,7 +51,8 @@ internal class OnDevicePantryProofApplication : Application(), OnDeviceReceiptBa
         val memory = Debug.MemoryInfo().also { Debug.getMemoryInfo(it) }
         Log.i("PantryProofLocal", "receipt complete; regions=${recognized.getJSONArray("rec_polys").length()}, " +
             "policy=${evidence.getString("methodReadiness")}, pss_kib=${memory.totalPss}, " +
-            "ocr_ms=$ocrElapsed, review_ms=${finished - pipelineStarted}, total_ms=${finished - started}")
+            "ocr_ms=$ocrElapsed, review_ms=${finished - pipelineStarted}, total_ms=${finished - started}, " +
+            "frozen_verification=${BuildConfig.FROZEN_RECEIPT_VERIFICATION}")
         response
     }
 
