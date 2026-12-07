@@ -3,7 +3,7 @@
 import re
 
 from . import row_repair_candidates as base
-from . import row_repair_description_first, row_repair_fmh, row_repair_hero_tiptop
+from . import row_repair_description_first, row_repair_fmh, row_repair_hero_tiptop, row_repair_price_first
 
 
 VERSION = "pantryproof-proposed-v2-retailer-row-repair-v1"
@@ -92,6 +92,13 @@ def _footer_start(lines, first_item):
     return len(lines)
 
 
+def _item_section_end(line, footer):
+    return (line.index >= footer or base.SECTION_END.match(line.text.lstrip()) is not None
+            or row_repair_hero_tiptop.ITEM_SECTION_END.match(line.text) is not None
+            or CARD_TENDER.match(line.text) is not None
+            or financial_kind(line.text) in {"boundary", "payment"})
+
+
 def _add_description_first_groups(groups, lines, by_token, tokens, footer):
     # The new parser fills gaps. A token already used by a retained V2 row is
     # not available to a second purchase, even if the literal amounts agree.
@@ -99,13 +106,9 @@ def _add_description_first_groups(groups, lines, by_token, tokens, footer):
                 for value in values for token in value.token_ids}
     claimed_details = set()
 
-    def at_section_end(line):
-        return (line.index >= footer or base.SECTION_END.match(line.text.lstrip()) is not None
-                or row_repair_hero_tiptop.ITEM_SECTION_END.match(line.text) is not None
-                or CARD_TENDER.match(line.text) is not None
-                or financial_kind(line.text) in {"boundary", "payment"})
-
-    for position, fields in row_repair_description_first.iter_rows(lines, tokens, at_section_end=at_section_end):
+    for position, fields in row_repair_description_first.iter_rows(
+        lines, tokens, at_section_end=lambda line: _item_section_end(line, footer),
+    ):
         detail_tokens = {token for key, field in fields.items() if key != "description" for token in field.token_ids}
         description_tokens = set(fields["description"].token_ids)
         if (occupied & (description_tokens | detail_tokens) or claimed_details & detail_tokens
@@ -119,7 +122,52 @@ def _add_description_first_groups(groups, lines, by_token, tokens, footer):
         claimed_details.update(detail_tokens)
 
 
-def _stage_groups(family, lines, by_token, tokens, source_maps, *, reconstruct, recover_description_first=True):
+def _apply_price_first_runs(groups, lines, by_token, tokens, footer):
+    for run in row_repair_price_first.iter_runs(
+        lines, tokens, at_section_end=lambda line: _item_section_end(line, footer),
+    ):
+        paid = {token for row in run for token in row.anchor}
+        names = {token for row in run for token in row.name_line.token_ids}
+        if len(paid) != sum(len(row.anchor) for row in run) or any(
+            _row_is_financial(row.fields, by_token) for row in run
+        ):
+            continue
+        run_tokens = names | {token for row in run for token in row.numeric_line.token_ids}
+        retained = []
+        already_bound = {}
+        for group in groups:
+            descriptions = group["values"]["description"]
+            description_tokens = {token for value in descriptions for token in value.token_ids}
+            if not (group["anchor"] & paid or description_tokens & names):
+                retained.append(group)
+                continue
+            group_tokens = {token for values in group["values"].values() for value in values
+                            for token in value.token_ids}
+            if (not group["anchor"] <= paid or not description_tokens <= names or not group_tokens <= run_tokens
+                    or any(value.producer == "description-first-barcode" for value in descriptions)):
+                # The run shares evidence with a separately supported layout.
+                # Keep the prior result for the whole run.
+                break
+            already_bound[frozenset(group["anchor"]), frozenset(description_tokens)] = group
+        else:
+            for row in run:
+                key = frozenset(row.anchor), frozenset(row.name_line.token_ids)
+                old = already_bound.get(key)
+                if old is not None and old["values"].keys() == row.fields.keys() and all(
+                    value.value == row.fields[role].value
+                    and set(value.token_ids) <= set(row.fields[role].token_ids)
+                    for role, values in old["values"].items() for value in values
+                ):
+                    retained.append(old)
+                else:
+                    retained.append({"anchor": set(row.anchor), "position": row.name_line.index,
+                                     "values": {role: [value] for role, value in row.fields.items()}})
+            groups = retained
+    return groups
+
+
+def _stage_groups(family, lines, by_token, tokens, source_maps, *, reconstruct, recover_description_first=True,
+                  recover_price_before_description=False):
     line_ids = {token: line.index for token, line in by_token.items()}
     generic = base._row_groups(source_maps, tokens, line_ids, lines, reconstruct=reconstruct)
     groups = []
@@ -158,11 +206,13 @@ def _stage_groups(family, lines, by_token, tokens, source_maps, *, reconstruct, 
     groups = [group for group in groups if max(line_ids.get(token, len(lines)) for token in group["anchor"]) < footer]
     if reconstruct and recover_description_first:
         _add_description_first_groups(groups, lines, by_token, tokens, footer)
+    if reconstruct and recover_price_before_description:
+        groups = _apply_price_first_runs(groups, lines, by_token, tokens, footer)
     return sorted(groups, key=lambda group: (group["position"], sorted(group["anchor"])))
 
 
 def one_receipt(source, source_maps, resources, *, use_resources=True, reconstruct=True, use_prices=True,
-                recover_description_first=True):
+                recover_description_first=True, recover_price_before_description=False):
     # Keep the accepted header generation and resource features. Replace only item grouping.
     tokens = {token.token_id: token for token in source.tokens}
     lines = base._reading_order_lines(source.tokens)
@@ -184,6 +234,7 @@ def one_receipt(source, source_maps, resources, *, use_resources=True, reconstru
     header_hint = base.compact(f"{family} " + " ".join(line.text for line in lines[:8]))
     row_family = next((name for name in ("myhero", "tiptop") if name in header_hint), family)
     rows = _stage_groups(row_family, lines, by_token, tokens, source_maps, reconstruct=reconstruct,
-                         recover_description_first=recover_description_first)
+                         recover_description_first=recover_description_first,
+                         recover_price_before_description=recover_price_before_description)
     return headers, [base._enrich_group(group, family, tokens, by_token, resources,
                                         use_resources=use_resources, use_prices=use_prices) for group in rows], family

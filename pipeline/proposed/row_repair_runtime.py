@@ -161,6 +161,7 @@ class RowRepairRuntime:
         self, source: ReceiptSourceEvidence, *,
         baseline: layout_b2.B2ExtractionResult | None = None,
         recover_description_first: bool = True,
+        recover_price_before_description: bool = False,
     ) -> RowRepairResult:
         if source.processing_status is SourceProcessingStatus.OCR_FAILED:
             return RowRepairResult(dict.fromkeys(candidates.HEADERS), (), "", "EXECUTION_FAILED", "FAILED")
@@ -173,6 +174,7 @@ class RowRepairRuntime:
         header_options, row_options, profile = row_repair.one_receipt(
             source, _source_maps(source, baseline), self._resources,
             recover_description_first=recover_description_first,
+            recover_price_before_description=recover_price_before_description,
         )
         headers = {role: self._select(role, header_options[role]) for role in candidates.HEADERS}
         items = tuple({role: self._select(role, options.get(role, [])) for role in candidates.ITEMS}

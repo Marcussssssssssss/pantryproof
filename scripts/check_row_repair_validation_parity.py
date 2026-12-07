@@ -131,7 +131,7 @@ def main() -> None:
                     raise
                 recovered.append(receipt_id)
         # The pinned predictions belong to the V2 control.
-        observed = runtime.extract(source, recover_description_first=False)
+        observed = runtime.extract(source, recover_description_first=False, recover_price_before_description=False)
         try:
             selected, moved = verify_fields(observed, prior)
         except ValueError as error:
