@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 from datetime import date
 from math import isfinite
 
+from pipeline.baseline_date_span import anchored_date_span, looks_like_short_year_date
 from pipeline.contracts import (
     FieldStatus,
     OcrSourceToken,
@@ -192,7 +193,14 @@ class _DateCandidate:
 
 
 def extract_b1(source_evidence: ReceiptSourceEvidence) -> B1ExtractionResult:
-    """Apply B1 to an already-recorded source-gate result."""
+    """Apply the frozen B1 baseline to an already-recorded source-gate result."""
+    return extract_b1_corrected(source_evidence, recover_date_spans=False)
+
+
+def extract_b1_corrected(
+    source_evidence: ReceiptSourceEvidence, *, recover_date_spans: bool = True,
+) -> B1ExtractionResult:
+    """Run B1 with the independently selectable BC01 date extraction."""
     gate = source_evidence.gate_result
     if gate.decision is SourceEvidenceDecision.INSUFFICIENT:
         return B1ExtractionResult(
@@ -208,7 +216,10 @@ def extract_b1(source_evidence: ReceiptSourceEvidence) -> B1ExtractionResult:
     items, item_line_indices = _extract_items(
         source_evidence.receipt_id, lines, store.source_token_ids
     )
-    purchase_date = _extract_date(source_evidence.receipt_id, lines, item_line_indices)
+    purchase_date = _extract_date(
+        source_evidence.receipt_id, lines, item_line_indices,
+        recover_date_spans=recover_date_spans,
+    )
     receipt_total = _extract_total(source_evidence.receipt_id, lines)
     extraction_status = _extraction_status(store, purchase_date, items, receipt_total)
     receipt = ReceiptOutput(
@@ -415,20 +426,26 @@ def _extract_date(
     receipt_id: str,
     lines: tuple[_Line, ...],
     item_line_indices: frozenset[int],
+    *,
+    recover_date_spans: bool = False,
 ) -> StructuredField:
     candidates: list[_DateCandidate] = []
+    short_year_lines: list[_Line] = []
     for line in lines:
         if line.index in item_line_indices:
             continue
         anchor = _DATE_ANCHOR_RE.fullmatch(line.text)
         standalone = _STANDALONE_DATE_RE.fullmatch(line.text)
         if anchor:
-            body = anchor.group("body").strip()
-            start, end = anchor.span("body")
+            start, end = (anchored_date_span(anchor, _STANDALONE_DATE_RE.fullmatch)
+                          if recover_date_spans else anchor.span("body"))
+            body = line.text[start:end].strip()
         elif standalone:
             body = standalone.group(0).strip()
             start, end = standalone.span(0)
         else:
+            if recover_date_spans and looks_like_short_year_date(line.text):
+                short_year_lines.append(line)
             continue
         state, canonical = _parse_date(body)
         candidates.append(
@@ -442,6 +459,9 @@ def _extract_date(
         )
 
     if not candidates:
+        if short_year_lines:
+            return _field(receipt_id, ReceiptFieldName.PURCHASE_DATE, FieldStatus.UNRESOLVED,
+                          references=tuple(sorted({ref for line in short_year_lines for ref in line.token_ids})))
         return _field(receipt_id, ReceiptFieldName.PURCHASE_DATE, FieldStatus.MISSING)
     all_refs = tuple(sorted({ref for candidate in candidates for ref in candidate.references}))
     if any(
