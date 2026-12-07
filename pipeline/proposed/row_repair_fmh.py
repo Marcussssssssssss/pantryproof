@@ -4,6 +4,7 @@ from decimal import Decimal
 import re
 
 from . import row_repair_candidates as base
+from . import row_repair_marked_detail as detail
 from .row_repair_support import _is_bilingual_continuation, _is_description, _same_item_block
 
 
@@ -21,6 +22,15 @@ DETAIL = re.compile(
     rf"(?:(?P<discount>{DISCOUNT})\s+)?(?P<amount>{POSITIVE_MONEY})",
     re.I,
 )
+_RECOVERY_DISCOUNT = rf"(?:[+-]?{detail.MONEY}|[+-]?\d{{1,3}}(?:\.\d{{1,2}})?\s*%|\({detail.MONEY}\))"
+_EXTENDED_DETAIL = re.compile(
+    rf"(?P<quantity>\d{{1,4}}(?:[.,]\d{{1,3}})?)\s+(?:{UNIT}|BT1\.?)\s+"
+    rf"\d{{1,3}}(?:\.\d{{1,3}})?\s+(?:(?P<separator>[*\u3400-\u9fff])\s*)?"
+    rf"(?P<price>{detail.MONEY})\s+(?:(?P<discount>{_RECOVERY_DISCOUNT})\s+)?(?P<amount>{detail.MONEY})",
+    re.I,
+)
+_HAN_ONLY = re.compile(r"[\u3400-\u9fff\s（）()·.]+")
+_RECOVERY_PRODUCER = "fmh-bilingual-detail"
 
 
 def is_fmh(family, lines):
@@ -99,3 +109,55 @@ def iter_rows(family, lines, tokens):
         if name is not None and fields["line_total"] is not None:
             fields["description"] = name
             yield PRODUCER, {role: value for role, value in fields.items() if value is not None}
+
+
+def iter_recovered_rows(family, lines, tokens, *, at_section_end):
+    """Recover strictly scoped FMH blocks that the frozen FMH grammar missed."""
+    if not is_fmh(family, lines) or (header := _item_header(lines)) is None:
+        return
+    for index in range(header + 2, len(lines)):
+        line = lines[index]
+        if at_section_end(line) or SECTION_END.match(line.text):
+            break
+        match = _EXTENDED_DETAIL.fullmatch(line.text)
+        if match is None or line.ambiguous_cluster:
+            continue
+        if DETAIL.fullmatch(line.text) and _description_for(index, lines, header) is not None:
+            continue
+        if not detail.ordered_spans(line, [match.span(key) for key in ("quantity", "price", "amount")]):
+            continue
+        previous = lines[index - 1]
+        if not _is_description(previous) or not detail.nearby(previous, line):
+            continue
+        bilingual = bool(_HAN_ONLY.fullmatch(previous.text))
+        if bilingual:
+            if index < header + 3 or not _is_bilingual_continuation(lines[index - 2], previous):
+                continue
+            name = lines[index - 2]
+        else:
+            # A noisy separator or overlapping columns require the independent
+            # bilingual layout witness before relaxing the original grammar.
+            if line.overlapping_order or (match["separator"] and match["separator"] != "*"):
+                continue
+            name = previous
+        if name.ambiguous_cluster or name.overlapping_order or base._is_non_item(name.text):
+            continue
+        qty = match["quantity"].replace(",", ".")
+        price, paid = detail.money(match["price"]), detail.money(match["amount"])
+        raw_discount = match["discount"]
+        discount = Decimal(0)
+        if raw_discount:
+            rate = Decimal(raw_discount.strip("()% ").replace(",", ""))
+            discount = (Decimal(qty) * price * abs(rate) / 100
+                        if "%" in raw_discount else abs(rate))
+        if not detail.agrees(Decimal(qty), price, paid, discount):
+            continue
+        fields = {
+            "description": detail.candidate(name, (0, len(name.text)), name.text, "description", tokens,
+                                            producer=_RECOVERY_PRODUCER),
+            **{role: detail.candidate(line, match.span(key), value, role, tokens, producer=_RECOVERY_PRODUCER)
+               for role, key, value in (("quantity", "quantity", qty), ("unit_price", "price", match["price"]),
+                                        ("line_total", "amount", match["amount"]))},
+        }
+        if all(field is not None for field in fields.values()):
+            yield detail.DetailRow(name.index, fields, frozenset(line.token_ids))

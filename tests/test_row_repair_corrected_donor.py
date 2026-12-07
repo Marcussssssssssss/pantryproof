@@ -25,6 +25,7 @@ def test_configuration_f_is_explicit_and_keeps_the_b3_source_map(monkeypatch):
     assert len(calls) == 2
     assert calls[0][1] == calls[1][1] == {
         "recover_description_first": True, "recover_price_before_description": True,
+        "recover_marked_details": False, "recover_fmh_details": False,
     }
     old_date, new_date = (
         next(field for field in donor["frozen_b3"]["receipt_fields"] if field["field_name"] == "PURCHASE_DATE")
@@ -39,3 +40,13 @@ def test_configuration_f_is_explicit_and_keeps_the_b3_source_map(monkeypatch):
     assert calls[2] == calls[0]
     with pytest.raises(ValueError, match="either an explicit B2 baseline or the corrected donor"):
         runtime.extract(source, baseline=explicit, use_corrected_donor=True)
+
+    for marked, fmh in ((True, False), (False, True), (True, True)):
+        for corrected in (False, True):
+            runtime.extract(
+                source, recover_price_before_description=True, use_corrected_donor=corrected,
+                recover_marked_details=marked, recover_fmh_details=fmh,
+            )
+            donor, options = calls[-1]
+            assert donor == calls[int(corrected)][0]
+            assert options == calls[0][1] | {"recover_marked_details": marked, "recover_fmh_details": fmh}

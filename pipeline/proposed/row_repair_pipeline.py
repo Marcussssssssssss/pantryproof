@@ -4,6 +4,7 @@ import re
 
 from . import row_repair_candidates as base
 from . import row_repair_description_first, row_repair_fmh, row_repair_hero_tiptop, row_repair_price_first
+from . import row_repair_marked_detail
 
 
 VERSION = "pantryproof-proposed-v2-retailer-row-repair-v1"
@@ -166,8 +167,57 @@ def _apply_price_first_runs(groups, lines, by_token, tokens, footer):
     return groups
 
 
+def _apply_bound_details(groups, rows, by_token, tokens, footer):
+    for row in rows:
+        fields = row.fields
+        anchor = set(fields["line_total"].token_ids)
+        name = set(fields["description"].token_ids)
+        observed = name | {token for field in fields.values() for token in field.token_ids}
+        if (not anchor or not observed <= tokens.keys() or not observed <= by_token.keys()
+                or any(by_token[token].index >= footer for token in observed)
+                or _row_is_financial(fields, by_token)):
+            continue
+        matching = [i for i, group in enumerate(groups) if group["anchor"] & anchor]
+        if len(matching) > 1:
+            continue
+        existing = matching[0] if matching else None
+        claimed = observed | row.detail_tokens
+        if any(claimed.intersection(value.token_ids) for i, group in enumerate(groups) if i != existing
+               for values in group["values"].values() for value in values):
+            continue
+        if existing is None:
+            if not row.fill_only:
+                groups.append({"anchor": anchor, "position": row.position,
+                               "values": {role: [field] for role, field in fields.items()}})
+            continue
+
+        group = groups[existing]
+        descriptions = group["values"]["description"]
+        if group["anchor"] != anchor or any(
+            value.producer in {"description-first-barcode", "price-before-description"} for value in descriptions
+        ):
+            continue
+        if all(name.intersection(value.token_ids) for value in descriptions):
+            conflict = any(
+                base._valid_amount(role, value.value) != base._valid_amount(role, field.value)
+                for role, field in fields.items() if role != "description" for value in group["values"].get(role, ())
+            )
+            if not conflict:
+                for role, field in fields.items():
+                    if not group["values"].get(role):
+                        group["values"][role] = [field]
+        elif not row.fill_only and all(set(value.token_ids) <= row.detail_tokens for value in descriptions):
+            # The old row described its own operands. Require all old source
+            # evidence to belong to that detail before replacing the row.
+            if all(set(value.token_ids) <= row.detail_tokens
+                   for values in group["values"].values() for value in values):
+                groups[existing] = {"anchor": anchor, "position": row.position,
+                                    "values": {role: [field] for role, field in fields.items()}}
+
+
 def _stage_groups(family, lines, by_token, tokens, source_maps, *, reconstruct, recover_description_first=True,
-                  recover_price_before_description=False):
+                  recover_price_before_description=False, recover_marked_details=False,
+                  recover_fmh_details=False):
     line_ids = {token: line.index for token, line in by_token.items()}
     generic = base._row_groups(source_maps, tokens, line_ids, lines, reconstruct=reconstruct)
     groups = []
@@ -208,11 +258,20 @@ def _stage_groups(family, lines, by_token, tokens, source_maps, *, reconstruct, 
         _add_description_first_groups(groups, lines, by_token, tokens, footer)
     if reconstruct and recover_price_before_description:
         groups = _apply_price_first_runs(groups, lines, by_token, tokens, footer)
+    if reconstruct and recover_marked_details:
+        _apply_bound_details(groups, row_repair_marked_detail.iter_rows(
+            lines, tokens, at_section_end=lambda line: _item_section_end(line, footer),
+        ), by_token, tokens, footer)
+    if reconstruct and recover_fmh_details:
+        _apply_bound_details(groups, row_repair_fmh.iter_recovered_rows(
+            family, lines, tokens, at_section_end=lambda line: _item_section_end(line, footer),
+        ), by_token, tokens, footer)
     return sorted(groups, key=lambda group: (group["position"], sorted(group["anchor"])))
 
 
 def one_receipt(source, source_maps, resources, *, use_resources=True, reconstruct=True, use_prices=True,
-                recover_description_first=True, recover_price_before_description=False):
+                recover_description_first=True, recover_price_before_description=False,
+                recover_marked_details=False, recover_fmh_details=False):
     # Keep the accepted header generation and resource features. Replace only item grouping.
     tokens = {token.token_id: token for token in source.tokens}
     lines = base._reading_order_lines(source.tokens)
@@ -235,6 +294,7 @@ def one_receipt(source, source_maps, resources, *, use_resources=True, reconstru
     row_family = next((name for name in ("myhero", "tiptop") if name in header_hint), family)
     rows = _stage_groups(row_family, lines, by_token, tokens, source_maps, reconstruct=reconstruct,
                          recover_description_first=recover_description_first,
-                         recover_price_before_description=recover_price_before_description)
+                         recover_price_before_description=recover_price_before_description,
+                         recover_marked_details=recover_marked_details, recover_fmh_details=recover_fmh_details)
     return headers, [base._enrich_group(group, family, tokens, by_token, resources,
                                         use_resources=use_resources, use_prices=use_prices) for group in rows], family
