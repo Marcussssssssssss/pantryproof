@@ -130,7 +130,8 @@ def main() -> None:
                 if error.args != ("An item row requires extracted OCR-backed field evidence.",):
                     raise
                 recovered.append(receipt_id)
-        observed = runtime.extract(source)
+        # The pinned predictions belong to the V2 control.
+        observed = runtime.extract(source, recover_description_first=False)
         try:
             selected, moved = verify_fields(observed, prior)
         except ValueError as error:

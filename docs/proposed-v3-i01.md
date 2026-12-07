@@ -1,0 +1,9 @@
+# V3-I01 description-first rows
+
+The portable runtime adds a description-first parser after the existing V2 row assembly. It requires neighbouring barcode-led details in consistent columns, binds each paid amount to its source span, and preserves V2 rows when their evidence overlaps a new candidate. Consecutive details can share a description when their barcode group and columns agree. A continuation needs an explicit text or geometry cue. A discounted paid total must agree with a nearby printed promotion when the printed operands disagree. Unclear operands remain empty.
+
+`RowRepairRuntime.extract(..., recover_description_first=False)` selects the V2 row parser with the same fitted assets. The frozen V2 parity command uses this switch. The candidate runs through the existing price features, ranking, calibration and review rule. No new Android interface or fitted asset is required. The Android packaging task includes the Python module through the existing `pipeline/proposed/*.py` rule.
+
+On the previously inspected 29-receipt development cohort, V3-I01 improved seven-field micro-F1 from 0.64025357 to 0.70518519 and matched 11 additional purchased rows. Unmatched predictions increased from 15 to 16 because the reconstructed rows included a source-supported household item outside the released pantry reference. The candidate did not meet the adoption guardrail. The original V2 study result continues to use the stable checkpoint, and the held-out cohort remains sealed.
+
+The ignored `artifacts/pipeline-improvement-experiments/v3-i01/` directory contains the registered guardrails, prediction and evaluation scripts, timing results, and targeted recovery ledger. Compare the original V2 reports with the V3-I01 results on identical cached OCR, fitted resources and frozen evaluation rules.
