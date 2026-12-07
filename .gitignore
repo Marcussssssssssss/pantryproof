@@ -39,6 +39,7 @@ android/local.properties
 .gradle/
 
 # Receipt datasets and private research data
+/data/dataset/
 data/raw/
 data/external/
 data/private/
@@ -71,6 +72,12 @@ data/SROIE2019/
 /config/prototype_manifest.draft.json
 *.apk
 *.aab
+
+# Local Android verification outputs and handoff archives
+/mobile/android/verification/m2[a-d]/*.png
+/mobile/android/verification/m3[ab]/api*/
+/PANTRYPROOF_TAI_L03_KOTLIN_PARITY_RUNNER_01.zip
+/PANTRYPROOF_TAI_RB08_UI_STARTER.zip
 
 local_workspace/
 data/working/m4_listener/tests-*/
