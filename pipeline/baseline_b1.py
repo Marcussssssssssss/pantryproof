@@ -13,7 +13,14 @@ from dataclasses import dataclass, field
 from datetime import date
 from math import isfinite
 
-from pipeline.baseline_date_span import anchored_date_span, looks_like_short_year_date
+from pipeline import baseline_item_boundaries
+from pipeline.baseline_date_span import (
+    BC06_HEADER_LIMIT,
+    anchored_date_span,
+    is_named_clock_header,
+    looks_like_short_year_date,
+    owned_bc06_date,
+)
 from pipeline.baseline_item_boundaries import (
     financial_row_indices,
     has_discount_column_header,
@@ -211,6 +218,8 @@ def extract_b1_corrected(
     recover_financial_boundaries: bool = False,
     recover_description_boundaries: bool = False,
     recover_operand_boundaries: bool = False,
+    refine_operands: bool = False,
+    enhance_date_grammar: bool = False,
 ) -> B1ExtractionResult:
     """Run the independently selectable B1 development corrections."""
     gate = source_evidence.gate_result
@@ -230,10 +239,12 @@ def extract_b1_corrected(
         recover_financial_boundaries=recover_financial_boundaries,
         recover_description_boundaries=recover_description_boundaries,
         recover_operand_boundaries=recover_operand_boundaries,
+        refine_operands=refine_operands,
     )
     purchase_date = _extract_date(
         source_evidence.receipt_id, lines, item_line_indices,
         recover_date_spans=recover_date_spans,
+        enhance_date_grammar=enhance_date_grammar,
     )
     receipt_total = _extract_total(source_evidence.receipt_id, lines)
     extraction_status = _extraction_status(store, purchase_date, items, receipt_total)
@@ -443,12 +454,26 @@ def _extract_date(
     item_line_indices: frozenset[int],
     *,
     recover_date_spans: bool = False,
+    enhance_date_grammar: bool = False,
 ) -> StructuredField:
     candidates: list[_DateCandidate] = []
     short_year_lines: list[_Line] = []
     for line in lines:
         if line.index in item_line_indices:
             continue
+        if enhance_date_grammar and line.normalized_center_y <= BC06_HEADER_LIMIT:
+            clock = any(is_named_clock_header(neighbor.text) and not (
+                neighbor.ambiguous_cluster or neighbor.overlapping_order
+            ) for neighbor in lines[max(0, line.index - 1):line.index + 2] if neighbor.index != line.index)
+            expanded = owned_bc06_date(line.text, adjacent_clock=clock)
+            if expanded is not None:
+                start, end = expanded.span
+                values = expanded.interpretations
+                state = ("INVALID", "VALID", "AMBIGUOUS")[len(values)]
+                canonical = next(iter(values)).isoformat() if state == "VALID" else None
+                candidates.append(_DateCandidate(line, line.text[start:end],
+                                                 line.refs_for_span(start, end) or line.token_ids, state, canonical))
+                continue
         anchor = _DATE_ANCHOR_RE.fullmatch(line.text)
         standalone = _STANDALONE_DATE_RE.fullmatch(line.text)
         if anchor:
@@ -614,6 +639,7 @@ def _extract_items(
     recover_financial_boundaries: bool = False,
     recover_description_boundaries: bool = False,
     recover_operand_boundaries: bool = False,
+    refine_operands: bool = False,
 ) -> tuple[list[ReceiptItemRow], frozenset[int]]:
     rows: list[ReceiptItemRow] = []
     item_indices: set[int] = set()
@@ -637,6 +663,7 @@ def _extract_items(
         row = _item_row(
             receipt_id, line, syntax, len(rows), recover_description_boundaries=recover_description_boundaries,
             recover_operand_boundaries=recover_operand_boundaries, discount_column=discount_column,
+            refine_operands=refine_operands,
         )
         if row is not None:
             rows.append(row)
@@ -692,6 +719,7 @@ def _item_row(
     recover_description_boundaries: bool = False,
     recover_operand_boundaries: bool = False,
     discount_column: bool = False,
+    refine_operands: bool = False,
 ) -> ReceiptItemRow | None:
     row_id = f"{receipt_id}:b1:item-{row_number + 1}"
     description = syntax.description
@@ -703,7 +731,19 @@ def _item_row(
     support_unit_price = syntax.quantity_schema
     quantity_ambiguous = False
     money_span = syntax.money_span
-    if recover_operand_boundaries:
+    explicit = baseline_item_boundaries.price_times_quantity(line.text) if refine_operands else None
+    if refine_operands and syntax.unmarked_quantity and quantity_span is not None:
+        detail = line.text[:money_span[0]].strip()
+        if product_description_start(detail) == len(detail):
+            # This is a multiplier and a barcode, with no purchase description on the row.
+            return None
+    if explicit is not None:
+        description = explicit["description"]
+        description_start, description_end = explicit.span("description")
+        description_refs = line.refs_for_span(description_start, description_end)
+        quantity, quantity_span = explicit["quantity"], explicit.span("quantity")
+        support_unit_price = True
+    elif recover_operand_boundaries:
         if syntax.unmarked_quantity and quantity is not None and _FULL_AMOUNT_RE.fullmatch(quantity):
             assert quantity_span is not None
             money_span = (quantity_span[0], money_span[1])
@@ -733,8 +773,13 @@ def _item_row(
             if description:
                 description_refs = line.refs_for_span(description_start + boundary, description_end)
 
-    amounts = _money_candidates(line, money_span)
-    line_total, tied_refs = _rightmost_money(amounts)
+    if explicit is not None:
+        unit_candidates = _money_candidates(line, explicit.span("unit_price"))
+        line_total, = _money_candidates(line, explicit.span("line_total"))
+        tied_refs = ()
+    else:
+        amounts = _money_candidates(line, money_span)
+        line_total, tied_refs = _rightmost_money(amounts)
     if line_total is None:
         line_total_field = _field(
             receipt_id,
@@ -754,10 +799,11 @@ def _item_row(
             line_total.references,
             row_id,
         )
-        unit_candidates = [amount for amount in amounts if amount is not line_total]
-        if discount_column and len(amounts) == 3 and amounts[-1] is line_total:
-            # The explicit same-receipt header identifies the intervening discount column.
-            unit_candidates = amounts[:1]
+        if explicit is None:
+            unit_candidates = [amount for amount in amounts if amount is not line_total]
+            if discount_column and len(amounts) == 3 and amounts[-1] is line_total:
+                # The explicit same-receipt header identifies the intervening discount column.
+                unit_candidates = amounts[:1]
 
     quantity_field = (
         _field(

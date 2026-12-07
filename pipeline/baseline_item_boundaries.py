@@ -40,6 +40,12 @@ _DISCOUNT_COLUMN_HEADER = re.compile(
     r"\s+(?:DISC|DISCOUNT)\s+(?:AMOUNT|LINE\s+TOTAL)\s*",
     re.IGNORECASE,
 )
+_PRICE_TIMES_QUANTITY = re.compile(
+    rf"\s*(?P<description>.+?)\s+(?P<unit_price>{_AMOUNT})\s*[*x×]\s*"
+    rf"(?P<quantity>\d+(?:\.\d+)?)\s+(?P<line_total>{_AMOUNT})\s*",
+    re.IGNORECASE,
+)
+_MONEY_LITERAL = re.compile(_AMOUNT, re.IGNORECASE)
 
 
 def financial_row_indices(texts: tuple[str, ...]) -> frozenset[int]:
@@ -83,3 +89,12 @@ def is_package_only(text: str) -> bool:
 
 def has_discount_column_header(text: str) -> bool:
     return _DISCOUNT_COLUMN_HEADER.fullmatch(text) is not None
+
+
+def price_times_quantity(text: str) -> re.Match[str] | None:
+    """Recognize explicit unit-price × quantity and paid amount on a seeded row."""
+    match = _PRICE_TIMES_QUANTITY.fullmatch(text)
+    if (match is None or not any(ch.isalpha() for ch in match["description"])
+            or _MONEY_LITERAL.fullmatch(match["quantity"])):
+        return None
+    return match
