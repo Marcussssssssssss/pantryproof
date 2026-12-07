@@ -10,12 +10,19 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 from math import isfinite
 from statistics import median
 
 from pipeline.baseline_date_span import anchored_date_span, looks_like_short_year_date
+from pipeline.baseline_item_boundaries import (
+    financial_row_indices,
+    is_package_only,
+    is_promotion_line,
+    product_description_start,
+    standalone_measure,
+)
 from pipeline.contracts import (
     FieldStatus,
     OcrSourceToken,
@@ -309,6 +316,9 @@ def extract_b2_corrected(
     source_evidence: ReceiptSourceEvidence, *,
     recover_date_spans: bool = True,
     recover_empty_rows: bool = True,
+    recover_financial_boundaries: bool = False,
+    recover_description_boundaries: bool = False,
+    recover_operand_boundaries: bool = False,
 ) -> B2ExtractionResult:
     """Extract a receipt from one already-gated immutable evidence package.
 
@@ -340,6 +350,9 @@ def extract_b2_corrected(
     reserved_lines = store_lines | date_lines | total_lines
     items, diagnostics = _item_rows(
         source_evidence.receipt_id, graph, reserved_lines, recover_empty_rows=recover_empty_rows,
+        recover_financial_boundaries=recover_financial_boundaries,
+        recover_description_boundaries=recover_description_boundaries,
+        recover_operand_boundaries=recover_operand_boundaries,
     )
     extraction_status = _extraction_status(
         store_name, purchase_date, items, receipt_total
@@ -945,7 +958,14 @@ def _item_rows(
     reserved_lines: frozenset[int],
     *,
     recover_empty_rows: bool,
+    recover_financial_boundaries: bool = False,
+    recover_description_boundaries: bool = False,
+    recover_operand_boundaries: bool = False,
 ) -> tuple[tuple[ReceiptItemRow, ...], tuple[B2RowDiagnostic, ...]]:
+    controls = (
+        financial_row_indices(tuple(line.text for line in graph.lines))
+        if recover_financial_boundaries or recover_description_boundaries else frozenset()
+    )
     candidate_lines = tuple(
         line
         for line in graph.lines
@@ -953,6 +973,8 @@ def _item_rows(
         and not line.ambiguous
         and not _is_control_line(line.text)
         and not _is_column_header(line.text)
+        and not (recover_financial_boundaries and line.index in controls)
+        and not (recover_description_boundaries and is_promotion_line(line.text))
     )
     column_lines = tuple(line for line in candidate_lines if _looks_like_item(line))
     model = _column_model(column_lines, graph)
@@ -963,9 +985,18 @@ def _item_rows(
     parsed = [
         row
         for line in candidate_lines
-        if (row := _parse_item_line(line, model, horizontal_pairs)) is not None
+        if (row := _parse_item_line(line, model, horizontal_pairs,
+                                    recover_operand_boundaries=recover_operand_boundaries)) is not None
     ]
-    parsed = _attach_continuations(parsed, candidate_lines, graph)
+    if recover_operand_boundaries:
+        parsed = [_separate_operand_only_description(row) for row in parsed]
+    if recover_description_boundaries:
+        parsed = [_separate_item_identifier(row) for row in parsed]
+    continuation_lines = (
+        tuple(line for line in candidate_lines if line.index not in controls)
+        if recover_description_boundaries else candidate_lines
+    )
+    parsed = _attach_continuations(parsed, continuation_lines, graph)
     parsed.sort(key=lambda row: (row.line.center_y, row.line.left, row.line.token_ids))
 
     rows: list[ReceiptItemRow] = []
@@ -1076,6 +1107,8 @@ def _parse_item_line(
     line: _VisualLine,
     model: _ColumnModel,
     horizontal_pairs: frozenset[frozenset[str]],
+    *,
+    recover_operand_boundaries: bool = False,
 ) -> _ParsedRow | None:
     full = _FULL_ITEM_RE.fullmatch(line.text)
     if full is not None and _valid_description(full.group("description")):
@@ -1181,7 +1214,9 @@ def _parse_item_line(
             " ".join(view.text for view in description_views), _ids(description_views)
         )
         quantity = _quantity_evidence(quantity_views, model)
-        unit_price, line_total = _amount_evidence(amount_views, model)
+        unit_price, line_total = _amount_evidence(
+            amount_views, model, recover_operand_boundaries=recover_operand_boundaries,
+        )
         return _ParsedRow(
             line,
             min(view.left for view in description_views),
@@ -1236,6 +1271,51 @@ def _parse_item_line(
     return None
 
 
+def _separate_item_identifier(row: _ParsedRow) -> _ParsedRow:
+    description = row.description
+    if description.value is None:
+        return row
+    boundary = product_description_start(description.value)
+    if boundary == 0:
+        return row
+    literal = description.value[boundary:]
+    if not _valid_description(literal):
+        return replace(row, description=_unresolved(
+            "The item identifier does not contain a product description.", description.source_token_ids,
+        ))
+    start = row.line.text.find(description.value)
+    if start == -1 or row.line.text.find(description.value, start + 1) != -1:
+        return replace(row, description=_unresolved(
+            "The source span after the printed identifier is ambiguous.", description.source_token_ids,
+        ))
+    refs = row.line.references_for((start + boundary, start + len(description.value)))
+    assert refs
+    return replace(row, description=_extracted(literal, refs), description_left=_reference_left(row.line, refs))
+
+
+def _separate_operand_only_description(row: _ParsedRow) -> _ParsedRow:
+    description = row.description
+    text = description.value
+    if text is None:
+        return row
+    measure = standalone_measure(text)
+    if measure is None and not is_package_only(text):
+        return row
+    quantity = _unresolved(
+        "A package size does not identify the purchased quantity.", description.source_token_ids,
+    )
+    if measure is not None:
+        start = row.line.text.find(text)
+        if start != -1 and row.line.text.find(text, start + 1) == -1:
+            first, last = measure.span("quantity")
+            refs = row.line.references_for((start + first, start + last))
+            if refs:
+                quantity = _extracted(measure["quantity"], refs)
+    return replace(row, quantity=quantity, description=_unresolved(
+        "The observed text is a quantity or package label without a product name.", description.source_token_ids,
+    ))
+
+
 def _quantity_evidence(
     views: tuple[_TokenView, ...], model: _ColumnModel
 ) -> _FieldEvidence:
@@ -1270,7 +1350,8 @@ def _quantity_evidence(
 
 
 def _amount_evidence(
-    views: tuple[_TokenView, ...], model: _ColumnModel
+    views: tuple[_TokenView, ...], model: _ColumnModel, *,
+    recover_operand_boundaries: bool = False,
 ) -> tuple[_FieldEvidence, _FieldEvidence]:
     references = _ids(views)
     columns = model.amount_columns
@@ -1288,6 +1369,9 @@ def _amount_evidence(
                 _extracted(view.text, (view.token_id,)),
             )
         if len(columns) == 2 and memberships == (0,):
+            if recover_operand_boundaries:
+                amount = _unresolved("An isolated amount has no independent unit-price or line-total evidence.", references)
+                return amount, amount
             return (
                 _extracted(view.text, (view.token_id,)),
                 _missing("No explicit line total was observed on the detected item row."),
@@ -1350,6 +1434,8 @@ def _attach_continuations(
     candidates_by_row: dict[int, list[int]] = {}
     for description_index, line in enumerate(descriptions):
         for row_index, row in enumerate(rows):
+            if row.description.status is not FieldStatus.EXTRACTED:
+                continue
             gap = _line_edge_gap(line, row.line)
             if (
                 abs(line.index - row.line.index) == 1

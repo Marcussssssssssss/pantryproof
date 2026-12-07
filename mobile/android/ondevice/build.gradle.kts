@@ -23,7 +23,7 @@ val stageReceiptPython = tasks.register<Sync>("stageReceiptPython") {
     from(rootProject.file("../..")) {
         include(listOf(
             "__init__", "backend_local_image_receipt_v0", "baseline_b1", "baseline_b3",
-            "baseline_date_span", "contracts",
+            "baseline_date_span", "baseline_item_boundaries", "contracts",
             "gate_c_live_source_gate_v0", "gate_c_source_gate_v0", "layout_b2", "ocr_adapter",
             "on_device_receipt", "operational_receipt_method_v1", "real_receipt_http_service_v1",
         ).map { "pipeline/$it.py" })
