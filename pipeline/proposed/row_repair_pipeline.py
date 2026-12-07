@@ -4,7 +4,7 @@ import re
 
 from . import row_repair_candidates as base
 from . import row_repair_description_first, row_repair_fmh, row_repair_hero_tiptop, row_repair_price_first
-from . import row_repair_marked_detail
+from . import row_repair_description_recovery, row_repair_header_recovery, row_repair_marked_detail, row_repair_settlement
 
 
 VERSION = "pantryproof-proposed-v2-retailer-row-repair-v1"
@@ -271,7 +271,8 @@ def _stage_groups(family, lines, by_token, tokens, source_maps, *, reconstruct, 
 
 def one_receipt(source, source_maps, resources, *, use_resources=True, reconstruct=True, use_prices=True,
                 recover_description_first=True, recover_price_before_description=False,
-                recover_marked_details=False, recover_fmh_details=False):
+                recover_marked_details=False, recover_fmh_details=False, refine_settlement_boundaries=False,
+                recover_description_spans=False, recover_header_candidates=False):
     # Keep the accepted header generation and resource features. Replace only item grouping.
     tokens = {token.token_id: token for token in source.tokens}
     lines = base._reading_order_lines(source.tokens)
@@ -288,6 +289,15 @@ def one_receipt(source, source_maps, resources, *, use_resources=True, reconstru
         "purchase_date": base._dates(source, family or None, lines, tokens, source_maps),
         "receipt_total": base._totals(source_maps, lines, tokens),
     }
+    if recover_header_candidates:
+        if use_resources and (store := row_repair_header_recovery.recover_store(lines, tokens, resources, stores)):
+            stores.append(store)
+        if not headers["purchase_date"] and (purchase_date := row_repair_header_recovery.recover_date(
+            source, family, lines, tokens,
+        )):
+            headers["purchase_date"].append(purchase_date)
+        if not headers["receipt_total"] and (total := row_repair_header_recovery.recover_total(lines, tokens)):
+            headers["receipt_total"].append(total)
     # Retailer selection for rows can use the observed store prefix even when the
     # normal store scorer considers a competing header (e.g. an invoice title).
     header_hint = base.compact(f"{family} " + " ".join(line.text for line in lines[:8]))
@@ -296,5 +306,10 @@ def one_receipt(source, source_maps, resources, *, use_resources=True, reconstru
                          recover_description_first=recover_description_first,
                          recover_price_before_description=recover_price_before_description,
                          recover_marked_details=recover_marked_details, recover_fmh_details=recover_fmh_details)
+    if refine_settlement_boundaries:
+        rows = row_repair_settlement.exclude_closed_footer_groups(rows, lines, by_token)
+    if recover_description_spans:
+        vocabulary = resources["vocabulary"].get(family, ()) if use_resources else ()
+        row_repair_description_recovery.recover(rows, family, lines, tokens, by_token, vocabulary)
     return headers, [base._enrich_group(group, family, tokens, by_token, resources,
                                         use_resources=use_resources, use_prices=use_prices) for group in rows], family

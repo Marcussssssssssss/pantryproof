@@ -26,6 +26,7 @@ def test_configuration_f_is_explicit_and_keeps_the_b3_source_map(monkeypatch):
     assert calls[0][1] == calls[1][1] == {
         "recover_description_first": True, "recover_price_before_description": True,
         "recover_marked_details": False, "recover_fmh_details": False,
+        "refine_settlement_boundaries": False, "recover_description_spans": False, "recover_header_candidates": False,
     }
     old_date, new_date = (
         next(field for field in donor["frozen_b3"]["receipt_fields"] if field["field_name"] == "PURCHASE_DATE")

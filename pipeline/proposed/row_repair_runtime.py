@@ -165,6 +165,9 @@ class RowRepairRuntime:
         use_corrected_donor: bool = False,
         recover_marked_details: bool = False,
         recover_fmh_details: bool = False,
+        refine_settlement_boundaries: bool = False,
+        recover_description_spans: bool = False,
+        recover_header_candidates: bool = False,
     ) -> RowRepairResult:
         """Extract with the frozen donor, unless configuration F is explicitly selected."""
         if baseline is not None and use_corrected_donor:
@@ -194,6 +197,9 @@ class RowRepairRuntime:
             recover_price_before_description=recover_price_before_description,
             recover_marked_details=recover_marked_details,
             recover_fmh_details=recover_fmh_details,
+            refine_settlement_boundaries=refine_settlement_boundaries,
+            recover_description_spans=recover_description_spans,
+            recover_header_candidates=recover_header_candidates,
         )
         headers = {role: self._select(role, header_options[role]) for role in candidates.HEADERS}
         items = tuple({role: self._select(role, options.get(role, [])) for role in candidates.ITEMS}
