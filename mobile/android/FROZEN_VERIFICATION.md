@@ -12,7 +12,7 @@ From `mobile/android`, after provisioning the pinned assets as described in [the
 .\gradlew.bat :app:assembleFrozenVerification :app:assembleFrozenVerificationAndroidTest -PpantryProofFrozenVerificationInstrumentation=true
 ```
 
-Use `-PpantryProofModelAssets=<parent-of-ocr>` if the verified native OCR assets are staged at an alternate path. Both APKs use the local debug signing certificate. The standalone app includes the native OCR and fitted assets and requires no Internet permission.
+Android Studio Run uses the verified assets in `artifacts/on-device/ocr/` by default. Keep the three pinned files there after provisioning. Use `-PpantryProofModelAssets=<parent-of-ocr>` if the verified native OCR assets are staged at an alternate path. Both APKs use the local debug signing certificate. The verification build shares the standalone manifest, which starts the local OCR application and removes the Internet permission.
 
 ```powershell
 adb devices -l

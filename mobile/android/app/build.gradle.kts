@@ -192,6 +192,7 @@ android {
     )
     if (buildOnDevice) {
         androidResources.noCompress += "onnx"
+        sourceSets.getByName("frozenVerification").manifest.srcFile("src/onDevice/AndroidManifest.xml")
         for (name in listOf("debug", "release", "frozenVerification")) {
             sourceSets.getByName(name).java.srcDir("src/onDevice/java")
         }
