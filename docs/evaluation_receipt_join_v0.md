@@ -9,9 +9,9 @@ tests, documentation, and package exports.
 This contract implements the six receipt-join design decisions recorded as
 approved in `docs/evaluation_decision_log.md`. It does not authenticate a real
 mapping, approve a dataset, implement row alignment, or authorize evaluation.
-The supplied pre-implementation technical review was a ChatGPT conversation
-review. It was not a separate human review, authenticated approval, signature,
-or real-data identity-verification event.
+The pre-implementation technical review used ChatGPT and supplied design context.
+Claims of independent human review, authenticated approval, signatures or
+real-data identity verification require their own evidence.
 
 ## 1. Relationship to existing contracts
 

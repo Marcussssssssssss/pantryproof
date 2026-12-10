@@ -6,7 +6,7 @@ The existing `measure` mode measures a generated image binding. `serve` and `ser
 
 ## XINN preflight
 
-Use Tai's independently verified Windows AMD64 CPython 3.13.7 virtual environment, the existing verified PaddleX `OCR.yaml`, and the actual installed detector and recognizer directories. `config/offline_ocr_batch_runtime_v1.json` gives the expected package versions, CPU settings, configuration size and hash, and all six model file sizes and hashes. Acquisition under `D:\PantryProof-OCR\incoming\models\` is staging. Take installed directory paths from the verified XINN environment. Keep the output parent ACL-restricted and outside Git. Use a new absolute output directory for each command.
+Use Tai's independently verified Windows AMD64 CPython 3.13.7 virtual environment, the existing verified PaddleX `OCR.yaml`, and the actual installed detector and recognizer directories. `config/offline_ocr_batch_runtime_v1.json` gives the expected package versions, CPU settings, configuration size and hash, and all six model file sizes and hashes. Use an operator-selected staging directory for acquisition. Take installed directory paths from the verified XINN environment. Keep the output parent ACL-restricted and outside Git. Use a new absolute output directory for each command.
 
 Copy the example input manifest into private storage. Supply stable image IDs, canonical absolute local paths and expected original SHA-256 values. An input PNG can also be the processing PNG by omitting the separate `png_path` and `png_sha256` pair. A JPEG requires a separately prepared PNG. Bind the exact preparation and image association in the scope approval. The runner deliberately leaves this transformation to the existing custody procedure. It checks the provider's current PNG size and dimension bounds. Inputs with duplicate IDs, paths or filesystem aliases are refused.
 
@@ -23,6 +23,8 @@ $pins = @(
 ```
 
 ## Smoke and research execution
+
+Copy `config/offline_ocr_batch_input.example.json` to private storage. Replace the example source and processing-PNG paths with actual, absolute local paths and supply the approved SHA-256 values for the corresponding bytes. The loader verifies canonical local paths and file identities.
 
 The live `run` action currently returns `OFFLINE_BATCH_AUTHORIZATION_UNAVAILABLE` after preflight. The missing dependency is a reviewed conventional batch admission verifier that authenticates the scope-specific decision(s), binds the exact input manifest, source and runtime pins, output custody and execution window, and supplies one-shot admission with live host isolation, cancellation, and teardown checks. A command-line digest, a successful preflight, and a prior Android, HTTP, or native-worker approval do not grant this admission. The batch adapter and failure handling can be exercised with mocked grants and provider calls in the focused tests.
 

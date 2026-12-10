@@ -21,8 +21,7 @@ Every normative statement in this document uses one of these classes:
 
 - `THESIS_REQUIRED` - The methodological authority is *Price-Verified Grocery
   Receipt Intelligence for Malaysian Household Inventory Management*, approved/
-  moderated FYP1 full text, local source
-  `D:/Heng/FYP/RSW_LengWeiHeng_FullText(Moderated).pdf`. The file contains 121
+  moderated FYP1 full text, archived as `RSW_LengWeiHeng_FullText(Moderated).pdf`. The file contains 121
   PDF pages, is unencrypted, and has SHA-256
   `77d298a16f87e81cbe23c3d746cba6a7df7d89c6485935a3bf350a24802e75a8`.
   (PDF metadata; PDF pp. 1-121.)

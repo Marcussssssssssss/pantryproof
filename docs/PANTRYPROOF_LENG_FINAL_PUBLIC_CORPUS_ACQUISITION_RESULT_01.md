@@ -1,4 +1,4 @@
-# PANTRYPROOF_LENG_FINAL_PUBLIC_CORPUS_ACQUISITION_RESULT_01
+# Public corpus acquisition and source screening
 
 28 November 2026 MYT · `feature/self-correction`
 
@@ -15,7 +15,7 @@ Xinli Teo of Multimedia University published version 3 on 16 June 2026 under CC 
 | ds3 | 18,020 | 9,010 | 9,010 | Heavy blur or overexposure and speckling on both. Outlet and pantry lines could not be read reliably. |
 | **Total** | **24,878** | **12,439** | **12,439** | **Six inspected, zero verified Malaysian outlets or grocery candidates.** |
 
-The archive has 17,414 train, 3,731 validation and 3,733 test JPEGs, with an equal number of YOLO text labels in each split. The YAML defines a single receipt class. The ZIP directory contains no upstream crosswalk or transaction text. The 12,439 unmarked members are a filename count. The number of original captures, distinct transactions and Malaysian grocery receipts in the archive is unknown. The first four photographs show evidence of printed foreign transactions. The genuine or synthetic status of the degraded family is unestablished, and even an unmarked file can be transformed. The six screening JPEGs totaled **594,832 bytes** before removal. Their exact member paths, hashes and observations are in restricted evidence. [Directory inventory](../data/working/supplementary/mmu_yolo/archive_directory_v3.json) · [YAML](../data/working/supplementary/mmu_yolo/publisher_dataset_v3.yaml) · [Sample evidence](../data/working/supplementary/mmu_yolo/screening_evidence_v3.json)
+The archive has 17,414 train, 3,731 validation and 3,733 test JPEGs, with an equal number of YOLO text labels in each split. The YAML defines a single receipt class. The ZIP directory contains no upstream crosswalk or transaction text. The 12,439 unmarked members are a filename count. The number of original captures, distinct transactions and Malaysian grocery receipts in the archive is unknown. The first four photographs show evidence of printed foreign transactions. The genuine or synthetic status of the degraded family is unestablished, and even an unmarked file can be transformed. The six screening JPEGs totaled **594,832 bytes** before removal. Their exact member paths, hashes and observations are in restricted evidence. Directory inventory (restricted evidence) · YAML (restricted evidence) · Sample evidence (restricted evidence)
 
 The archive had zero byte-count plus CRC32 matches to the 614 permitted SROIE training representative images. The six sample SHA-256 values had zero matches to indexed image digests. These comparisons do not rule out resized or re-encoded overlap. The absence of a source crosswalk, the foreign sample, and the visible degradation provided insufficient evidence for a bulk acquisition. No Malaysian candidate image reached perceptual or receipt-level comparison.
 
@@ -49,7 +49,7 @@ The index contains **656 records and 629 local original-image paths**. There are
 | All current SROIE and Open Prices candidates clear eligibility, independence and grouping | Up to 92 | At least 308 | At least 508 |
 | Both previously quarantined Tesco images also clear all holds and represent separate admissible purchases | Up to 94 | At least 306 | At least 506 |
 
-The current preliminary candidates still require independent eligibility, grouping and seven-field verification. The quarantined images still require provenance and overlap resolution. Missing image terms for WildReceipt and mychen76, missing per-image source attribution from MMU, and unavailable provenance listings for the selected Roboflow projects block those sources from adding usable images on the evidence obtained here. [Existing physical receipt intake](../data/working/supplementary/incoming/README.md)
+The current preliminary candidates still require independent eligibility, grouping and seven-field verification. The quarantined images still require provenance and overlap resolution. Missing image terms for WildReceipt and mychen76, missing per-image source attribution from MMU, and unavailable provenance listings for the selected Roboflow projects block those sources from adding usable images on the evidence obtained here. [Consented receipt intake procedure](sroie_corpus_preparation_v1.md#supplementary-consented-collection)
 
 ## Exact files changed
 

@@ -80,8 +80,8 @@ autoload disabled, and pytest cache disabled:
 $env:PYTHONDONTWRITEBYTECODE = '1'
 $env:PYTEST_DISABLE_PLUGIN_AUTOLOAD = '1'
 $env:PYTHONIOENCODING = 'utf-8'
-& 'D:\Heng\FYP2\pantryproof\.venv\Scripts\python.exe' -B -m pytest -p no:cacheprovider -o 'addopts=' -q tests/test_backend_receipt_execution_v0.py
-& 'D:\Heng\FYP2\pantryproof\.venv\Scripts\python.exe' -B -m pytest -p no:cacheprovider -o 'addopts=' -q tests/test_ocr_adapter.py tests/test_layout_b2.py
+& '.\.venv\Scripts\python.exe' -B -m pytest -p no:cacheprovider -o 'addopts=' -q tests/test_backend_receipt_execution_v0.py
+& '.\.venv\Scripts\python.exe' -B -m pytest -p no:cacheprovider -o 'addopts=' -q tests/test_ocr_adapter.py tests/test_layout_b2.py
 ```
 
 No canonical Presentation V1 fixture tests or full-suite runs are part of this

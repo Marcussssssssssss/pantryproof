@@ -1,4 +1,4 @@
-> **Historical record.** This README describes the earlier synthetic Android prototype. Its status, commands, and limitations apply to that prototype. Paths in the archived text are relative to its original location under `mobile/android` unless identified as repository-relative. See the [current Android README](../../README.md) for operation and deployment.
+> **Historical record.** This README describes the earlier synthetic Android prototype. Its status, commands, and limitations apply to that prototype. Run historical commands from `mobile/android`. Unless explicitly marked repository-relative, paths in the historical record use that directory as their base. See the [current Android README](../../README.md) for operation and deployment.
 
 # PantryProof Android UI prototype
 
@@ -221,7 +221,7 @@ may redirect outputs to their ignored evidence directories:
   and `app/build/reports/androidTests/connected/debug`
 
 The M2D manual accessibility outcomes and synthetic-only focus captures are
-documented under `verification/m2d`. The report distinguishes verified
+recorded in the historical `verification/m2d` evidence, held separately from this checkout. The report distinguishes verified
 TalkBack focus/navigation from spoken output that still requires a human
 listening pass.
 
@@ -256,7 +256,7 @@ and only audit-owned emulators were stopped. The I2F run overrode the normal
 clearPackageData default to false on isolated emulator state; the standard
 verifier's destructive-data warning above still applies.
 
-Retained private local evidence, when present in this checkout:
+Private evidence locations from the historical Android working directory:
 
 - I2C UI closure: `../../artifacts/tai-ui-i2c-final-emulator-20261118-01/`.
 - O07 selected-image handoff: `../../artifacts/tai-selected-image-20261118-01/`.
@@ -375,7 +375,7 @@ discovered automatically.
 - I2E cross-screen session journeys and I2F build/manifest/API compatibility
   verification, with dated evidence and limitations recorded above.
 
-Representative M2A emulator captures are under `verification/m2a`. They use
+Representative M2A emulator captures were recorded under `verification/m2a` and are held separately from this checkout. They use
 only the deterministic synthetic UI and screenshots generated from that UI.
 
 ## Deferred

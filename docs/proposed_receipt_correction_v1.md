@@ -1,4 +1,4 @@
-# Receipt correction and Session 2 handoff
+# Receipt correction and scoring integration
 
 ## Entry point
 
@@ -60,7 +60,7 @@ while preserving the original date trace.
 - `result.preview` and the field recommendations are development outputs.
   They retain c0, recommend a uniquely supported change, or request review.
   Competing sources or inconsistent combined numeric changes retain c0 and
-  route to review in this preview. Session 2 should consume the candidate
+  route to review in this preview. The scoring workflow should consume the candidate
   records and apply its own frozen selection and policy. In particular, a
   development correction can be shown when c0 is invalid or missing. The
   availability of a calibrated c0 replacement comparison must be evaluated
@@ -173,7 +173,7 @@ out any chain prohibited by the unseen-retailer cohort design.
 [AEON locations](https://aeonretail.com.my/our-locations/)
 [AEON Taman Maluri](https://aeonmallmy.com/page/mall/aeon-mall-taman-maluri)
 
-## Session 2 integration
+## Training and scoring integration
 
 1. Call `load_receipt_resources(path, discrepancy_rule=approved_rule)` from
    `pipeline.proposed.receipt_resources_v1`. Pass `None` for the rule to load
@@ -190,7 +190,7 @@ out any chain prohibited by the unseen-retailer cohort design.
    `policy_candidate_evidence(result.correction)` for admitted candidates by
    field ID. Its `CandidateEvidence` values use the existing seven slots and
    bind the typed OCR package, candidate provenance, correction configuration
-   and resource identities. Add independent labels through Session 2's
+   and resource identities. Add independent labels through the scoring workflow's
    `LabelledCandidate`, fit on permitted training receipts, and calibrate the
    frozen scorer on validation only. Keep alignment development out of fitting.
 3. Instantiate `ReceiptVerification(frozen_scorer, frozen_calibration,
@@ -281,7 +281,7 @@ gate, deadline and single-admission safeguards still apply.
 | `correction_config` | Frozen `candidate_limit`, `proposal_limit` and exact decimal string `confidence_floor` |
 | `verification` | Null for explicit unverified review, or the complete frozen artifact object below |
 
-Session 2 can export the `scorer` and `calibration` values as JSON dataclass
+The scoring workflow can export the `scorer` and `calibration` values as JSON dataclass
 records from `FrozenScorer` and `FrozenCalibration`, including their nested
 `FitConfiguration`. Scorer weights are a JSON array with the intercept,
 seven feature weights and seven missingness weights in the existing order.
@@ -296,7 +296,7 @@ existing `ReceiptVerification` with its own `settings_for` callback through
 `OperationalReceiptMethodV1` if the governed settings depend on more than
 field role. A malformed or mismatched artifact blocks startup. The reviewed
 serve digest binds resource and policy inputs together. The approver must
-confirm those inputs match the Session 2 freeze.
+confirm those inputs match the approved scoring freeze.
 
 ### Presentation and confirmation
 

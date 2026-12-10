@@ -4,22 +4,22 @@ Task `D3_V0_PREFLIGHT_SLICE_01`, 12 November 2026.
 
 ## Scope and verified baseline
 
-Repository `D:/Heng/FYP2/pantryproof`, branch `feature/self-correction`, HEAD `beec59668960f8f26ae087e0ea67910a0ebb2d8c`, clean index and worktree before edits. The branch was one local commit ahead of cached `origin/feature/self-correction`. All three authorized destinations were absent.
+Historical branch `feature/self-correction`, HEAD `beec59668960f8f26ae087e0ea67910a0ebb2d8c`, clean index and worktree before edits. The branch was one local commit ahead of cached `origin/feature/self-correction`. All three authorized destinations were absent.
 
 Design 02 §6.3 proposed `bounded_feature_validation_v1` names for a later permit and expressly marked them unauthorized. This task uses only the three explicitly authorized `d3_v0_validation_preflight_v0` source, test and documentation paths. No Design 02 text or existing contract was edited.
 
 | Evidence | Raw SHA-256 |
 | --- | --- |
-| [Design 02](D:/Heng/FYP2/_FYP2_CONTROL/D3_VALIDATION_01/PANTRYPROOF_D3_V0_BOUNDED_REVALIDATION_INTERFACE_DESIGN_02.md) | `EA252016C610E08564A86FE710CAA5EB78A75A4DAC428EA0AC9C76D4C1C193D5` |
-| [Design 01](D:/Heng/FYP2/_FYP2_CONTROL/D3_VALIDATION_01/PANTRYPROOF_D3_V0_BOUNDED_REVALIDATION_INTERFACE_DESIGN_01_DRAFT.md) | `F0CF0087E16768A005D54A46440E3FA4E5566DF2AEBCFB1268D2318F1C1791FD` |
-| [D2 R-04/R-05](D:/Heng/FYP2/_FYP2_CONTROL/D2_01/PANTRYPROOF_D2_R04_R05_FEASIBILITY_2026-11-12.md) | `73A990100C0B54C185DC2E112B81E01ED8ADF8DF5C568E93FF5E3FA97259A6E0` |
-| [Contract V0](D:/Heng/FYP2/pantryproof/pipeline/contracts.py) | `EFC2F5F3AE386DDA91278AEF3AD5998D2D4E285ECAE3EFEBBC28DF1F870265CA` |
-| [Shared proposed contracts](D:/Heng/FYP2/pantryproof/pipeline/proposed/contracts.py) | `A6439E82CECE7A25C67AC52CCA2C0D42E3B6EEADF4424ECDDB62EAAC8FCB40E9` |
-| [V0 feature construction](D:/Heng/FYP2/pantryproof/pipeline/proposed/feature_construction.py) | `EB8AF813BBD6F03B88628D2BD2A22537DBC580A16512173046C278986FC9A025` |
-| [Candidate identity](D:/Heng/FYP2/pantryproof/pipeline/proposed/candidate_identity.py) | `5E8250C445E683FAE29D29836EBE06041C060547308D5239A3503246E19AF119` |
-| [Pinned B3 module](D:/Heng/FYP2/pantryproof/pipeline/baseline_b3.py) | `F417CA5158AF5FCB0A0F5757A01E75B708F59A07BC358D93A7EB7EF04C4ABB4E` |
-| [Preflight module](D:/Heng/FYP2/pantryproof/pipeline/proposed/d3_v0_validation_preflight_v0.py) | `16FD72CABC4F998F4853973A8EF4D378826C3CCD1444B2298CCEDBD75C535605` |
-| [Synthetic tests](D:/Heng/FYP2/pantryproof/tests/test_proposed_d3_v0_validation_preflight_v0.py) | `1C2377161C78055C70F0158B0F753435B065F79B60A28763B8FE0E7EBD38FE99` |
+| Design 02 (restricted design evidence) | `EA252016C610E08564A86FE710CAA5EB78A75A4DAC428EA0AC9C76D4C1C193D5` |
+| Design 01 (restricted design evidence) | `F0CF0087E16768A005D54A46440E3FA4E5566DF2AEBCFB1268D2318F1C1791FD` |
+| D2 R-04/R-05 (restricted design evidence) | `73A990100C0B54C185DC2E112B81E01ED8ADF8DF5C568E93FF5E3FA97259A6E0` |
+| [Contract V0](https://github.com/Marcussssssssssss/pantryproof/blob/beec59668960f8f26ae087e0ea67910a0ebb2d8c/pipeline/contracts.py) | `EFC2F5F3AE386DDA91278AEF3AD5998D2D4E285ECAE3EFEBBC28DF1F870265CA` |
+| [Shared proposed contracts](https://github.com/Marcussssssssssss/pantryproof/blob/beec59668960f8f26ae087e0ea67910a0ebb2d8c/pipeline/proposed/contracts.py) | `A6439E82CECE7A25C67AC52CCA2C0D42E3B6EEADF4424ECDDB62EAAC8FCB40E9` |
+| V0 feature construction, `pipeline/proposed/feature_construction.py` (historical bytes identified by the recorded digest) | `EB8AF813BBD6F03B88628D2BD2A22537DBC580A16512173046C278986FC9A025` |
+| [Candidate identity](https://github.com/Marcussssssssssss/pantryproof/blob/beec59668960f8f26ae087e0ea67910a0ebb2d8c/pipeline/proposed/candidate_identity.py) | `5E8250C445E683FAE29D29836EBE06041C060547308D5239A3503246E19AF119` |
+| [Pinned B3 module](https://github.com/Marcussssssssssss/pantryproof/blob/beec59668960f8f26ae087e0ea67910a0ebb2d8c/pipeline/baseline_b3.py) | `F417CA5158AF5FCB0A0F5757A01E75B708F59A07BC358D93A7EB7EF04C4ABB4E` |
+| [Preflight module](https://github.com/Marcussssssssssss/pantryproof/blob/52711df1be230ff5c0d068dab0f10696498fc151/pipeline/proposed/d3_v0_validation_preflight_v0.py) | `16FD72CABC4F998F4853973A8EF4D378826C3CCD1444B2298CCEDBD75C535605` |
+| [Synthetic tests](https://github.com/Marcussssssssssss/pantryproof/blob/52711df1be230ff5c0d068dab0f10696498fc151/tests/test_proposed_d3_v0_validation_preflight_v0.py) | `1C2377161C78055C70F0158B0F753435B065F79B60A28763B8FE0E7EBD38FE99` |
 
 Design 02 confirms that the current V0 validator uses stored deduplication results through candidate identity. The traced route does not rerun B3 date parsing. D1 public reconstruction is a different route and may parse stored date bodies. The prototype calls neither route.
 
@@ -68,7 +68,7 @@ Only the authorized new test file ran, with pinned CPython `3.13.7 (tags/v3.13.7
 $env:PYTHONDONTWRITEBYTECODE = '1'
 $env:PYTEST_DISABLE_PLUGIN_AUTOLOAD = '1'
 $env:PYTEST_ADDOPTS = ''
-& 'D:\Heng\FYP2\pantryproof\.venv\Scripts\python.exe' -B -m pytest -p no:cacheprovider -o 'addopts=' -q tests/test_proposed_d3_v0_validation_preflight_v0.py
+& '.\.venv\Scripts\python.exe' -B -m pytest -p no:cacheprovider -o 'addopts=' -q tests/test_proposed_d3_v0_validation_preflight_v0.py
 ```
 
 **28 passed, 0 failed, 0 errors, 0 skipped**, exit 0, pytest reported 0.28 seconds. Coverage includes exact type and hostile dispatch rejection, missing and unexpected captures, typed size and work precedence, cycles and repeated aliases, strict malformed Unicode, native bit/float domains and Decimal refusal. Exact admitted leaf shells were constructed without running their validators. Tripwires on the legacy token, span and V0 validators did not fire. No other suite ran.

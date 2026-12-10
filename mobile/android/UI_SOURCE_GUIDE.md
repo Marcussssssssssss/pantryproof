@@ -1,6 +1,6 @@
 # PantryProof Android UI source guide
 
-Open **D:\PantryProof\mobile\android** in Android Studio. Shared visual Kotlin files are in **app/src/main/java/com/pantryproof/prototype/ui/**. Search for the function or class shown below. The physical folder groups the visual source, and the Kotlin package declarations preserve the original class identities.
+Open `mobile/android` from your checkout in Android Studio. Shared visual Kotlin files are in **app/src/main/java/com/pantryproof/prototype/ui/**. Search for the function or class shown below. The physical folder groups the visual source, and the Kotlin package declarations preserve the original class identities.
 
 | Screen or UI surface | Source file | Rendering function |
 |---|---|---|

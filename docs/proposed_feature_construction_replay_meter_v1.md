@@ -64,7 +64,7 @@ The commands below use the project interpreter with bytecode, cache, plugin auto
 
 ```powershell
 function Invoke-FcPytest {
-    $env:PYTHONDONTWRITEBYTECODE='1'; $env:PYTEST_DISABLE_PLUGIN_AUTOLOAD='1'; $env:PYTEST_ADDOPTS=''; Remove-Item Env:PANTRYPROOF_M3E_PARITY_EVIDENCE_DIR -ErrorAction SilentlyContinue; & 'D:\Heng\FYP2\pantryproof\.venv\Scripts\python.exe' -B -m pytest -p no:cacheprovider -o 'addopts=' -q --tb=short @args
+    $env:PYTHONDONTWRITEBYTECODE='1'; $env:PYTEST_DISABLE_PLUGIN_AUTOLOAD='1'; $env:PYTEST_ADDOPTS=''; Remove-Item Env:PANTRYPROOF_M3E_PARITY_EVIDENCE_DIR -ErrorAction SilentlyContinue; & '.\.venv\Scripts\python.exe' -B -m pytest -p no:cacheprovider -o 'addopts=' -q --tb=short @args
 }
 Invoke-FcPytest tests/test_proposed_feature_construction_replay_meter_v1.py
 Invoke-FcPytest tests/test_proposed_feature_construction.py

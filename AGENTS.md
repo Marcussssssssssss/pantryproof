@@ -1,6 +1,6 @@
 \# Workspace Rules
 
-1\. Never create backup folders, handoff clones, or scratch directories outside `D:\\Heng\\FYP2\\pantryproof`.
+1\. Never create backup folders, handoff clones, or scratch directories outside the active repository root.
 
 2\. Put new research outputs, `--out` targets, and project-managed temporary files inside the Git-ignored `artifacts/` directory. Put item-row diagnosis outputs under `artifacts/pipeline-improvement-diagnosis/`.
 
