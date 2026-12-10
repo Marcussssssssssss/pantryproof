@@ -38,7 +38,17 @@ The optional `t09Live` companion remains available from the [Android guide](READ
 
 ## Verification
 
-The [host parity check](../../scripts/verify_on_device_ocr_parity.py) uses only generated receipt images and compares the accepted Paddle graphs with the pinned ONNX exports. Run `python -B -m scripts.verify_on_device_ocr_parity` with the original pinned Paddle models, the prepared Windows Python environment, and ONNX Runtime 1.21.0 available. On the generated test receipt, both engines produced the same 10 detector polygons and decoded text regions. Maximum absolute tensor differences were 0.002490 for detection and 0.000000238 for recognition. This check measures deployment compatibility for the generated input.
+The [host parity check](../../scripts/verify_on_device_ocr_parity.py) compares the pinned Windows Paddle models and publisher ONNX exports on a generated receipt. Use a separate Windows AMD64 CPython 3.13.7 development environment with the pinned application packages and Python `onnxruntime==1.21.0`. The Android ONNX Runtime artifact has its own version, and the approved Windows companion environment retains its pinned dependency set. Provision the pinned ONNX assets before running the check. [Windows environment setup](../../docs/prototype_backend_setup.md#install-and-acquire-assets) · [OCR asset pins](../../config/on_device_ocr_models_v1.json)
+
+```powershell
+$parityPython = '<path to the parity environment python.exe>'
+& $parityPython -B -m pip install -r requirements-app.txt onnxruntime==1.21.0
+& $parityPython -B -m scripts.verify_on_device_ocr_parity
+```
+
+Run the commands from the repository root. Use `--assets` or `--paddle-model-root` for alternate directories containing the same pinned files.
+
+On the generated test receipt, both engines produced the same 10 detector polygons and decoded text regions. Maximum absolute tensor differences were 0.002490 for detection and 0.000000238 for recognition. This check measures deployment compatibility for the generated input.
 
 The [Android smoke test](app/src/androidTestOnDevice/java/com/pantryproof/prototype/OnDeviceReceiptSmokeInstrumentedTest.kt) runs the bundled OCR and fitted pipeline on a generated receipt and verifies confirmation and durable storage. Build the companion test APK with `:app:assembleOnDeviceAndroidTest -PpantryProofOnDevice=true -PpantryProofOnDeviceInstrumentation=true`. The smoke test emits the confirmation ID needed by the separate cold-restart check.
 

@@ -4,7 +4,19 @@ Use Windows AMD64 CPython 3.13.7 and the repository-local virtual environment at
 
 ## Install and acquire assets
 
-Use the approved base interpreter to create .venv for a fresh installation. Install requirements-app.txt with that environment's Python. Use requirements-app-test.txt when running the synthetic tests. The declarations pin the dependency closure measured on Windows AMD64. For an already approved installation, preserve its environment and recheck its exact pins.
+From the repository root in PowerShell 7, select an installed Windows AMD64 CPython 3.13.7 executable and create a local virtual environment.
+
+```powershell
+$basePython = '<path to Windows AMD64 CPython 3.13.7 python.exe>'
+& $basePython -B -c 'import platform, sys; assert sys.implementation.name == "cpython"; assert sys.version_info[:3] == (3, 13, 7); assert platform.machine().upper() == "AMD64"'
+if ($LASTEXITCODE -ne 0) { throw 'Use Windows AMD64 CPython 3.13.7.' }
+& $basePython -B -m venv .\.venv
+& .\.venv\Scripts\python.exe -B -m pip install -r requirements-app.txt
+```
+
+Use the pinned [application requirements](../requirements-app.txt) for the Windows OCR runtime. Install [test requirements](../requirements-app-test.txt) in the development environment when running the synthetic suites. For an already approved installation, preserve the environment and recheck its exact pins.
+
+The application profile lists the installed PaddleX OCR configuration and the detector and recognizer artifact identities. The host parity check adds a separate Python ONNX Runtime dependency. [Pinned application profile](../config/application_development_v1.json) · [Host OCR parity](../mobile/android/ON_DEVICE.md#verification)
 
 Before opening an offline session, acquire PaddleX's official PP-OCRv6_medium_det and PP-OCRv6_medium_rec models from the official model distribution. Use one directory per exact model name. Retain inference.json, inference.pdiparams and inference.yml from the same distribution. Record provenance and hashes locally. Keep packages, interpreters, and model files outside Git.
 

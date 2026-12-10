@@ -8,16 +8,23 @@ The optional **t09Live** presentation variant uses the Windows companion. The fo
 
 ## Prepare the Windows host
 
-Use PowerShell 7 and the prepared Windows AMD64 CPython 3.13.7 environment at `.venv`. The Windows companion checks the pinned [application dependencies](../../requirements-app.txt), OCR configuration, model files, and local price reference at startup. The installed PaddleX models are `PP-OCRv6_medium_det` and `PP-OCRv6_medium_rec` under `%USERPROFILE%\.paddlex\official_models`. Provision the exact files pinned by the [application configuration](../../config/application_development_v1.json) when preparing another host. USB requires Android Platform Tools and a phone that authorizes USB debugging.
+Use PowerShell 7 and a repository-local Windows AMD64 CPython 3.13.7 environment at `.venv`. The companion checks the application dependencies, PaddleX OCR configuration, model files, and local price reference at startup. Provision `PP-OCRv6_medium_det` and `PP-OCRv6_medium_rec` under `%USERPROFILE%\.paddlex\official_models` using the application pins. Receipt processing also needs the authorized fitted runtime profile. [Windows environment and OCR setup](../../docs/prototype_backend_setup.md#install-and-acquire-assets) · [Application pins](../../config/application_development_v1.json) · [Fitted profile setup](ON_DEVICE.md#build-and-install)
 
 The [Windows launcher](../../scripts/Start-PantryProofCompanion.ps1) uses the companion runtime and pinned application profile in this checkout.
 
 ## Install the APK
 
-From the repository root, connect and unlock the phone, enable USB debugging, and accept Android’s prompt for this computer. Replace the serial in the command with the one shown by `adb devices -l` and use the APK built from this checkout.
+Install Android SDK Platform-Tools in Android Studio. The example uses `adb` on PATH first, then `ANDROID_HOME`, `ANDROID_SDK_ROOT`, or the default Windows SDK directory. From the repository root, connect and unlock the phone, enable USB debugging, and accept Android’s prompt. Replace the serial with the one listed by `adb devices -l` and use the APK built from this checkout.
 
 ```powershell
-$adb = Join-Path $env:LOCALAPPDATA 'Android\Sdk\platform-tools\adb.exe'
+$adb = (Get-Command adb -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source
+if (!$adb) {
+    $sdk = $env:ANDROID_HOME ?? $env:ANDROID_SDK_ROOT ?? (Join-Path $env:LOCALAPPDATA 'Android\Sdk')
+    $adb = Join-Path $sdk 'platform-tools\adb.exe'
+}
+if (!(Test-Path -LiteralPath $adb -PathType Leaf)) {
+    throw 'Install Android SDK Platform-Tools and set ANDROID_HOME or add adb to PATH.'
+}
 & $adb devices -l
 & $adb -s '<phone serial>' install -r '.\mobile\android\app\build\outputs\apk\t09Live\app-t09Live.apk'
 ```
@@ -59,7 +66,7 @@ Receipt History displays the confirmed fields and purchased items. The original 
 
 ## Build the presentation variant
 
-Open `mobile/android` with JDK 17 or newer and Android SDK platform 36 available. Run this command from `mobile/android`.
+Open `mobile/android` with JDK 17 or newer and Android SDK platform 36 installed. Use Android Studio’s SDK location or set `ANDROID_HOME` to the SDK root. Run this command from `mobile/android`.
 
 ```powershell
 .\gradlew.bat :app:assembleT09Live -Pt09UsbLoopback=true

@@ -8,6 +8,12 @@ On 27 November the Android app displayed “Receipt processing failed.” Local 
 
 The inspected folders contain the manifests and local prelaunch records. No saved launcher output, HTTP outcome, native worker outcome or generated research evidence was found. The emulator had been closed and ADB listed no devices. Port 8765 had no active entries, no backend or native worker was visible, and the dedicated scratch directory was absent. The receipt token was absent from the diagnostic process. That process cannot inspect a prior console's environment or a stopped Android session. The failure stage and whether the request passed the single-admission guard remain undetermined. Treat the one-attempt authorization as unavailable for reuse until its status is established or new execution is explicitly authorized.
 
+## Public verification and protected research
+
+The public Windows synthetic backend tests use AMD64 CPython 3.13.7. The Official Matcher uses a separate CPython 3.14.4 worker with Unicode Character Database 16.0.0. Supply the verified worker executable to `evaluation.research_runtime.unicode_matcher`. The worker checks its Python version and UCD before accepting input. [Public CI selection](../.github/workflows/public-ci.yml) · [Windows setup](prototype_backend_setup.md#install-and-acquire-assets) · [Unicode worker](../scripts/research_unicode.py)
+
+Public CI uses synthetic fixtures and the Android JVM test configuration. Empirical research and native receipt verification also require the applicable authorized datasets, frozen reference and OCR packages, fitted assets, and execution approvals. The historical research CLI and workflow modules are absent from this checkout.
+
 ## Development entry points
 
 - `evaluation.research_runner_v0.run_predictions` takes one validated membership manifest, pre-review scopes, an exact digest-pinned OCR package per eligible receipt, a common baseline completeness rule and an optional proposed method. B1 uses its original extractor, B2 uses its original layout extractor and B3 applies its original non-selective rules to B2. The calls are independent and use the same OCR/source gate package. The runner freezes canonical prediction and decision bytes before reference access. The output can be written to a new file with exclusive atomic publication. This version accepts training and validation roles and refuses held-out execution.
@@ -34,7 +40,7 @@ Use the verified Windows AMD64 CPython 3.13.7 environment for the synthetic rout
 .\.venv\Scripts\python.exe -B -m pytest -q tests/test_task10_common_ocr_route.py tests/test_research_ocr_export.py
 ```
 
-The route tests also require the research file I/O module at `evaluation/research_files.py`. That module is absent from the Phase 1 reference commit.
+The current route uses the restored [digest-pinned research file I/O module](../evaluation/research_files.py). The Common OCR and export suites include in-memory tests and cases that require the exact local L05 fixture. Use the published CI selection for the public backend regression.
 
 The historical run recorded PaddleOCR 3.7.0, PaddlePaddle 3.3.1, PaddleX 3.7.2 and the pinned `PP-OCRv6_medium_det` and `PP-OCRv6_medium_rec` assets. The source and runtime lists each had one mismatch for `scripts/synthetic_receipt_backend_smoke_v0.py`: the draft expected 30,684 bytes and SHA-256 `5f89c930a40399561a76fed59b8ab4ae5df092ded90bfc23dd7178f68334e164`. The observed file had 30,780 bytes and SHA-256 `c4a5d0c4dfde6edad63d728d4e68599de5741621385aca4b73dac0e162c28a34`. The mismatch blocked identity preflight. Real receipt capture and research runtime use require their applicable authorizations.
 
@@ -51,3 +57,11 @@ The documented SROIE inventory contains 626 source-train and 347 source-test ima
 5. Produce one immutable common OCR evidence package per eligible receipt with a frozen extractor, release and preprocessing identity. Allow resource derivation from approved training data or independently approved pre-existing snapshots only. Fit the scorer on permitted training data, calibrate the frozen scorer on validation predictions, and freeze both PT1 and PT2 from the predeclared validation grids. Record reference/matcher, denominator, critical-event, latency, calibration and bootstrap rules, prediction and code identities, and Tier A access decisions before permitting the held-out run.
 
 B3 is the primary comparator. B1 and B2 are mandatory supporting comparisons. Secondary SROIE and realised Tier B outcomes retain separate populations and claims.
+
+## Research stage inputs and custody
+
+The historical corpus execution guide is retained privately at SHA-256 `86e0b7012dca05aec2358fde00b79d260362913fa10ee4e9b4ddb5c3f5f7facd`.
+
+- Use the blank [seven-field annotation template](../data/receipt_annotation_template_v1.json) to prepare a draft. The finalized reference loader requires independent annotations and adjudication. Serialize the frozen finalized slice with `serialize_reference_collection`. Keep source and contributor evidence in the approved custody location.
+- Bind each stage to the approved input bytes and its corresponding authorization. `evaluation.research_files` checks `{path, sha256}` pins, exact OCR roster coverage and canonical finalized references. Its artifact writer publishes to a new file. The original stage procedure requires a fresh, restricted output directory for each attempt and records completion separately.
+- Preserve the prediction-only row-order witness before reference access. Record training alignment and fitting exclusions, validation operating-point selection and the approved held-out scope independently. Prediction consumes the frozen OCR package. Held-out reference comparison and reporting are later stages with separate input bindings. [Evaluation decision log](evaluation_decision_log.md) · [Corpus preparation](sroie_corpus_preparation_v1.md)
