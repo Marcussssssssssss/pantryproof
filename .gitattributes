@@ -13,3 +13,5 @@
 /evaluation/manifest_schema.py text eol=crlf
 /evaluation/manifest_validation.py text eol=crlf
 /evaluation/reference_schema.py text eol=crlf
+/evaluation/research_runtime.py -text
+/scripts/research_unicode.py -text

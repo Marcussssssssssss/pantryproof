@@ -1,0 +1,50 @@
+{
+  "schema": "pantryproof-sroie-pilot-plan-v1",
+  "release_id": null,
+  "release_use_reference": null,
+  "pilot_access_reference": null,
+  "source_train_allowlist_reference": null,
+  "duplicate_protection_reference": null,
+  "restricted_storage_reference": null,
+  "retention_reference": null,
+  "seed": null,
+  "reviewers": [null, null],
+  "adjudicator": null,
+  "source_train_allowlist": [],
+  "cross_split_train_ids": [
+    "X51005453729", "X51005568881", "X51006008095", "X51006328913",
+    "X51006329399", "X51006332575", "X51007135247"
+  ],
+  "known_within_train_pairs": [
+    ["X51005268262", "X51005301659"],
+    ["X51005301661", "X51005303661"],
+    ["X51005453801", "X51009453801"],
+    ["X51005453804", "X51009453804"],
+    ["X51006401723", "X51007135037"]
+  ],
+  "additional_quarantined_train_ids": [],
+  "protected_image_sha256": [],
+  "review_form": {
+    "review_id": null,
+    "reviewer_reference": null,
+    "reviewed_at": null,
+    "access_status": null,
+    "country_status": null,
+    "transaction_status": null,
+    "annotatable_pantry_line_status": null,
+    "item_block_status": null,
+    "mixed_basket": null,
+    "restricted_evidence_reference": null,
+    "reason_codes": []
+  },
+  "adjudication_form": {
+    "review_id": null,
+    "review_references": [],
+    "adjudicator_reference": null,
+    "adjudicated_at": null,
+    "terminal_disposition": null,
+    "restricted_evidence_reference": null,
+    "decision_reason": null,
+    "transaction_or_duplicate_link_status": null
+  }
+}
