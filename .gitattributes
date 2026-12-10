@@ -15,3 +15,4 @@
 /evaluation/reference_schema.py text eol=crlf
 /evaluation/research_runtime.py -text
 /scripts/research_unicode.py -text
+/evaluation/research_files.py -text

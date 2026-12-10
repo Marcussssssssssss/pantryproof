@@ -1,0 +1,97 @@
+{
+  "schema": "pantryproof-receipt-annotation-intake-v1",
+  "intake": {
+    "dataset_version": null,
+    "annotation_version": null,
+    "source_stratum": null,
+    "release_or_consent_reference": null,
+    "eligibility_adjudication_reference": null,
+    "transaction_group_id": null,
+    "deidentified_contributor_group_id": null,
+    "duplicate_group_ids": [],
+    "alternate_capture_group_ids": [],
+    "related_record_group_ids": [],
+    "capture_quality_stratum": null,
+    "retailer_stratum": null,
+    "independent_annotation_records": [],
+    "disagreement_and_adjudication_records": [],
+    "pending_fields": [],
+    "field_source_region_records": [],
+    "quantity_and_price_unit_records": [],
+    "adjustment_and_scope_notes": []
+  },
+  "reference": {
+    "schema_version": "0",
+    "receipt_id": null,
+    "source_reference_id": null,
+    "status": "DRAFT",
+    "provenance": {
+      "schema_version": "0",
+      "annotation_guideline_version": null,
+      "annotation_events": [],
+      "adjudication_events": []
+    },
+    "store_name": {
+      "field_id": null, "receipt_id": null, "field_name": "STORE_NAME", "item_row_id": null,
+      "availability": null, "value": null, "unavailable_reason": null,
+      "annotation_event_id": null, "adjudication_event_id": null
+    },
+    "purchase_date": {
+      "field_id": null, "receipt_id": null, "field_name": "PURCHASE_DATE", "item_row_id": null,
+      "availability": null, "value": null, "unavailable_reason": null,
+      "annotation_event_id": null, "adjudication_event_id": null
+    },
+    "receipt_total": {
+      "field_id": null, "receipt_id": null, "field_name": "RECEIPT_TOTAL", "item_row_id": null,
+      "availability": null, "value": null, "unavailable_reason": null,
+      "annotation_event_id": null, "adjudication_event_id": null
+    },
+    "items": [
+      {
+        "row_id": null, "receipt_id": null, "source_order": null,
+        "description": {
+          "field_id": null, "receipt_id": null, "field_name": "ITEM_DESCRIPTION", "item_row_id": null,
+          "availability": null, "value": null, "unavailable_reason": null,
+          "annotation_event_id": null, "adjudication_event_id": null
+        },
+        "quantity": {
+          "field_id": null, "receipt_id": null, "field_name": "QUANTITY", "item_row_id": null,
+          "availability": null, "value": null, "unavailable_reason": null,
+          "annotation_event_id": null, "adjudication_event_id": null
+        },
+        "unit_price": {
+          "field_id": null, "receipt_id": null, "field_name": "UNIT_PRICE", "item_row_id": null,
+          "availability": null, "value": null, "unavailable_reason": null,
+          "annotation_event_id": null, "adjudication_event_id": null
+        },
+        "line_total": {
+          "field_id": null, "receipt_id": null, "field_name": "LINE_TOTAL", "item_row_id": null,
+          "availability": null, "value": null, "unavailable_reason": null,
+          "annotation_event_id": null, "adjudication_event_id": null
+        }
+      }
+    ],
+    "qa_diagnostics": []
+  },
+  "value_template": {
+    "value_kind": "LITERAL_TRANSCRIPTION",
+    "original_transcription": null,
+    "normalized_value": null,
+    "normalization_spec_version": null,
+    "derived_value": null,
+    "derivation_rule_reference": null,
+    "derivation_evidence_field_ids": []
+  },
+  "semantic_row_template": {
+    "receipt_id": null,
+    "row_id": null,
+    "status": null,
+    "pantry_normalised_identity": null,
+    "target_manifest_reference": null,
+    "terminology_snapshot_reference": null,
+    "annotation_event_reference": null,
+    "adjudication_event_reference": null,
+    "evidence_reference": null,
+    "reason": null
+  }
+}
